@@ -80,6 +80,8 @@ Name: "{autodesktop}\MarkCam"; Filename: "{app}\MarkCam.exe"; Tasks: desktopicon
 ; driver (publisher: Vincent Burel / VB-Audio).
 Filename: "{app}\MarkCam.exe"; Parameters: "--setup-audio ""{app}\drivers\vbcable"""; StatusMsg: "Installing the MarkCam Microphone (confirm the Windows prompt if one appears)..."; Flags: runhidden waituntilterminated; Tasks: audio
 Filename: "{app}\MarkCam.exe"; Description: "Start MarkCam now"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; An update started from MarkCam (/SILENT /RELAUNCH=1): open MarkCam again when done.
+Filename: "{app}\MarkCam.exe"; Flags: nowait runasoriginaluser; Check: Relaunch
 
 [InstallDelete]
 ; Folders earlier versions used: remove them on update.
@@ -93,6 +95,12 @@ Type: filesandordirs; Name: "{app}\effects\MarkCam"
 Type: filesandordirs; Name: "{app}\tools"
 
 [Code]
+// MarkCam's own "Install now" passes /RELAUNCH=1 (see crates\ovc-app\src\selfupdate.rs).
+function Relaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
+end;
+
 // ONNX Runtime (virtual background, photo cut-out, fast face tracking) needs the Microsoft
 // Visual C++ Runtime. Most PCs have it from other programs; a fresh Windows may not. When it
 // is missing, the official package is downloaded from Microsoft and installed silently

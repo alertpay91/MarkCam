@@ -30,6 +30,7 @@ mod maker;
 mod ipcam;
 mod link;
 mod screen;
+mod selfupdate;
 mod tools;
 mod vbg;
 mod vcam;
@@ -1692,6 +1693,12 @@ struct Studio {
     banner_pending: bool,
     banner_wait: std::time::Instant,
     about_open: bool,
+    /// The "new MarkCam" window.
+    update_open: bool,
+    /// An app (ClassIn…) shows the MarkCam camera right now (no installing then).
+    vcam_live: bool,
+    /// Why the last install attempt didn't start (the Windows prompt was declined…).
+    update_err: Option<String>,
 
     tex: Option<egui::TextureHandle>,
     fps: f32,
@@ -1780,6 +1787,9 @@ impl Studio {
             banner_pending: false,
             banner_wait: std::time::Instant::now(),
             about_open: false,
+            update_open: false,
+            vcam_live: false,
+            update_err: None,
             tex: None,
             fps: 0.0,
             last: std::time::Instant::now(),
@@ -1812,6 +1822,15 @@ impl Studio {
                 s.banner_pending = true;
             }
             s.about_open = std::env::var_os("OVC_TEST_ABOUT").is_some();
+            // Testing aid: OVC_TEST_UPDATE=1 opens the update window (with MARKCAM_PRETEND_VERSION
+            // in a public debug build); =ready also takes an installer already downloaded.
+            if let Some(v) = std::env::var_os("OVC_TEST_UPDATE") {
+                selfupdate::check();
+                if v == "ready" {
+                    selfupdate::start_download();
+                }
+                s.update_open = true;
+            }
             s.picking_key = std::env::var_os("OVC_TEST_LOUPE").is_some();
             if let Some(p) = std::env::var_os("OVC_TEST_MAKER") {
                 if let Ok(project) = maker::load_project(Path::new(&p)) {
@@ -2223,6 +2242,8 @@ impl Studio {
         }
         if self.about_open {
             self.about_open = false;
+        } else if self.update_open {
+            self.update_open = false;
         } else if self.selected.is_some() {
             self.selected = None;
             self.drag_mode = None;
@@ -2582,6 +2603,7 @@ impl Studio {
         let fx_arc = self.fx.clone();
         let mut fx_guard = fx_arc.lock().unwrap();
         let fx: &mut Fx = &mut fx_guard;
+        self.vcam_live = fx.vcam.on && fx.vcam.consumer().is_some();
         // How often the capture thread hands over a preview: every frame while MarkCam is
         // in front, at the Setup choice behind another window (30 fps by default: 15 looked
         // like a bug to people; 15 / 5 save CPU on a laptop), never while minimized. The
@@ -2855,14 +2877,24 @@ impl Studio {
                             if resp.clicked() {
                                 fx.vcam.on = !fx.vcam.on;
                             }
-                            // A newer MarkCam on GitHub: one click to its download page.
-                            if let Some(v) = NEWER_VERSION.lock().unwrap().clone() {
+                            // A newer MarkCam on GitHub: opens the update window (download and
+                            // install with the user's consent).
+                            if let Some(r) = selfupdate::latest() {
+                                let v = &r.version;
+                                let label = match selfupdate::stage() {
+                                    selfupdate::Stage::Downloading { got, total } if total > 0 => format!("⬇ {}%", got * 100 / total),
+                                    selfupdate::Stage::Downloading { .. } | selfupdate::Stage::Verifying => "⬇ …".to_string(),
+                                    selfupdate::Stage::Ready(_) if compact => format!("⬆ {v}"),
+                                    selfupdate::Stage::Ready(_) => format!("⬆ Install MarkCam {v}"),
+                                    _ if compact => format!("⬆ {v}"),
+                                    _ => format!("⬆ MarkCam {v} is out"),
+                                };
                                 if ui
-                                    .add(egui::Button::new(egui::RichText::new(if compact { format!("⬆ {v}") } else { format!("⬆ MarkCam {v} is out") }).color(egui::Color32::WHITE)).fill(theme::accent()))
-                                    .on_hover_text("Opens the download page. Install it after your class: installing restarts the camera.")
+                                    .add(egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE)).fill(theme::accent()))
+                                    .on_hover_text("A new MarkCam: see what's new and update")
                                     .clicked()
                                 {
-                                    ui.ctx().open_url(egui::OpenUrl::new_tab(RELEASES_URL));
+                                    self.update_open = true;
                                 }
                             }
                             // About / support, always in sight next to the camera status (rose,
@@ -4739,6 +4771,7 @@ impl Studio {
         }
         self.show_cat_dialog(ctx);
         self.show_about(ctx);
+        self.show_update(ctx);
         if add_backgrounds {
             if let Some(picked) = rfd::FileDialog::new()
                 .set_title("Add backgrounds (pictures or videos)")
@@ -4989,46 +5022,6 @@ const DONATE_EMAIL: &str = "alertpay91@gmail.com";
 const SOURCE_URL: &str = "https://github.com/alertpay91/MarkCam";
 const RELEASES_URL: &str = "https://github.com/alertpay91/MarkCam/releases/latest";
 
-/// A newer MarkCam on GitHub (its version), found by [`check_for_new_version`].
-static NEWER_VERSION: Mutex<Option<String>> = Mutex::new(None);
-
-/// Public builds look once a day whether GitHub has a newer release; the app then offers a
-/// download button. Nothing is installed on its own (that would cut the camera in a class).
-fn check_for_new_version() {
-    if !PUBLIC {
-        return;
-    }
-    let stamp = settings::app_dir().join("version-check");
-    let fresh = std::fs::metadata(&stamp)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.elapsed().ok())
-        .is_some_and(|age| age < std::time::Duration::from_secs(20 * 3600));
-    let latest = if fresh {
-        std::fs::read_to_string(&stamp).ok()
-    } else {
-        let tag = ureq::get("https://api.github.com/repos/alertpay91/MarkCam/releases/latest")
-            .timeout(std::time::Duration::from_secs(20))
-            .call()
-            .ok()
-            .and_then(|r| r.into_string().ok())
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-            .and_then(|j| j["tag_name"].as_str().map(|s| s.trim_start_matches('v').to_string()));
-        if let Some(t) = &tag {
-            let _ = std::fs::write(&stamp, t);
-        }
-        tag
-    };
-    if let Some(v) = latest.map(|s| s.trim().to_string()).filter(|v| version_newer(v, env!("CARGO_PKG_VERSION"))) {
-        *NEWER_VERSION.lock().unwrap() = Some(v);
-    }
-}
-
-/// "1.4.10" > "1.4.9".
-fn version_newer(a: &str, b: &str) -> bool {
-    let parse = |s: &str| s.split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
-    parse(a) > parse(b)
-}
 /// PayPal's "Donate" button doesn't work for Serbia ("Donations aren't supported in this
 /// organization's country"); a plain payment ("Buy Now") link does.
 fn coffee_url(eur: u32) -> String {
@@ -5115,6 +5108,130 @@ impl Studio {
             });
         if !open {
             self.about_open = false;
+        }
+    }
+}
+impl Studio {
+    /// The "new MarkCam" window: what's new, then download and install — only when the
+    /// user clicks, and never while ClassIn shows the camera (installing restarts it).
+    fn show_update(&mut self, ctx: &egui::Context) {
+        if !self.update_open {
+            return;
+        }
+        let Some(r) = selfupdate::latest() else {
+            self.update_open = false;
+            return;
+        };
+        let stage = selfupdate::stage();
+        if matches!(stage, selfupdate::Stage::Downloading { .. } | selfupdate::Stage::Verifying) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        let mut open = true;
+        let mut install: Option<PathBuf> = None;
+        egui::Window::new("New MarkCam")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(460.0)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    theme::logo(ui);
+                    ui.label(egui::RichText::new(format!("MarkCam {} is out", r.version)).strong().size(20.0));
+                });
+                ui.label(egui::RichText::new(format!("You have {}.", selfupdate::current_version())).color(theme::text_dim()));
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
+                    for (line, heading) in selfupdate::note_lines(&r.notes) {
+                        if heading {
+                            ui.add_space(4.0);
+                            ui.label(egui::RichText::new(line).strong());
+                        } else {
+                            ui.label(line);
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                if !selfupdate::can_install(&r) {
+                    if ui.add(egui::Button::new(egui::RichText::new("Open the download page").color(egui::Color32::WHITE)).fill(theme::accent())).clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(RELEASES_URL));
+                    }
+                    ui.label(egui::RichText::new("Install it after your class: installing restarts the camera.").color(theme::text_dim()));
+                    return;
+                }
+                let size_mb = r.asset.as_ref().map_or(0, |a| a.size / 1_000_000);
+                match &stage {
+                    selfupdate::Stage::Idle => {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(egui::Button::new(egui::RichText::new("Download and install").strong().color(egui::Color32::WHITE)).fill(theme::accent()).min_size(egui::vec2(0.0, 32.0)))
+                                .on_hover_text(format!("Downloads {size_mb} MB in the background; you can keep using MarkCam"))
+                                .clicked()
+                            {
+                                self.update_err = None;
+                                selfupdate::start_download();
+                            }
+                            if ui.button("Later").clicked() {
+                                self.update_open = false;
+                            }
+                        });
+                        ui.label(egui::RichText::new(format!("{size_mb} MB. MarkCam asks again before it installs.")).color(theme::text_dim()));
+                    }
+                    selfupdate::Stage::Downloading { got, total } => {
+                        let f = if *total > 0 { *got as f32 / *total as f32 } else { 0.0 };
+                        ui.add(egui::ProgressBar::new(f).text(format!("Downloading… {} / {} MB", got / 1_000_000, total / 1_000_000)));
+                        ui.label(egui::RichText::new("You can close this window and keep working.").color(theme::text_dim()));
+                    }
+                    selfupdate::Stage::Verifying => {
+                        ui.add(egui::ProgressBar::new(1.0).text("Checking the download…"));
+                    }
+                    selfupdate::Stage::Ready(path) => {
+                        if self.vcam_live {
+                            ui.label(egui::RichText::new("● ClassIn (or another app) is showing the MarkCam camera now.").color(theme::warn()));
+                            ui.label("Install after your class: installing closes MarkCam for about a minute.");
+                            ui.add_enabled(false, egui::Button::new("Install now"));
+                        } else {
+                            ui.label("Downloaded and checked. Windows asks for permission, then MarkCam closes while it installs (about a minute) and opens again by itself.");
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add(egui::Button::new(egui::RichText::new("Install now").strong().color(egui::Color32::WHITE)).fill(theme::accent()).min_size(egui::vec2(0.0, 32.0)))
+                                    .clicked()
+                                {
+                                    install = Some(path.clone());
+                                }
+                                if ui.button("Later").clicked() {
+                                    self.update_open = false;
+                                }
+                            });
+                        }
+                    }
+                    selfupdate::Stage::Failed(e) => {
+                        ui.label(egui::RichText::new(format!("The download did not finish: {e}")).color(theme::warn()));
+                        ui.horizontal(|ui| {
+                            if ui.button("Try again").clicked() {
+                                selfupdate::reset();
+                                selfupdate::start_download();
+                            }
+                            if ui.button("Open the download page").clicked() {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(RELEASES_URL));
+                            }
+                        });
+                    }
+                }
+                if let Some(e) = &self.update_err {
+                    ui.label(egui::RichText::new(e).color(theme::warn()));
+                }
+            });
+        if !open {
+            self.update_open = false;
+        }
+        if let Some(path) = install {
+            match selfupdate::run_installer(&path) {
+                // The installer opens MarkCam again when it is done.
+                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(e) => self.update_err = Some(e),
+            }
         }
     }
 }
@@ -5491,7 +5608,7 @@ fn main() -> eframe::Result<()> {
         let _ = thread::Builder::new().name("markcam-upkeep".into()).spawn(|| loop {
             tools::update_ytdlp(false);
             tools::update_deno();
-            check_for_new_version();
+            selfupdate::check();
             thread::sleep(std::time::Duration::from_secs(6 * 3600));
         });
     }
@@ -5597,14 +5714,6 @@ mod tests {
         println!("peak heard on MarkCam Microphone: {heard:.3} (sent 0.200)");
         drop(engine);
         assert!(heard > 0.05, "nothing came through the virtual cable");
-    }
-
-    #[test]
-    fn versions_compare() {
-        assert!(version_newer("1.4.10", "1.4.9"));
-        assert!(version_newer("1.5.0", "1.4.1"));
-        assert!(!version_newer("1.4.1", "1.4.1"));
-        assert!(!version_newer("1.4.0", "1.4.1"));
     }
 
     /// End-to-end link playback: fetches yt-dlp + ffmpeg if missing, plays a short public
