@@ -3490,7 +3490,7 @@ checksum = "cf211e3776eea6aec988552fa118dd746d70e1b1e5e244058d1c98015f3e5872"
 
 [[package]]
 name = "ovc-app"
-version = "1.4.7"
+version = "1.4.8"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -3528,7 +3528,7 @@ dependencies = [
 
 [[package]]
 name = "ovc-capture"
-version = "1.4.7"
+version = "1.4.8"
 dependencies = [
  "anyhow",
  "libc",
@@ -3541,7 +3541,7 @@ dependencies = [
 
 [[package]]
 name = "ovc-cli"
-version = "1.4.7"
+version = "1.4.8"
 dependencies = [
  "anyhow",
  "clap",
@@ -3558,7 +3558,7 @@ dependencies = [
 
 [[package]]
 name = "ovc-core"
-version = "1.4.7"
+version = "1.4.8"
 dependencies = [
  "anyhow",
  "thiserror 2.0.21",
@@ -3567,7 +3567,7 @@ dependencies = [
 
 [[package]]
 name = "ovc-dshow"
-version = "1.4.7"
+version = "1.4.8"
 dependencies = [
  "ovc-ipc",
  "windows 0.58.0",
@@ -3576,7 +3576,7 @@ dependencies = [
 
 [[package]]
 name = "ovc-effects"
-version = "1.4.7"
+version = "1.4.8"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3586,7 +3586,7 @@ dependencies = [
 
 [[package]]
 name = "ovc-gpu"
-version = "1.4.7"
+version = "1.4.8"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3599,7 +3599,7 @@ dependencies = [
 
 [[package]]
 name = "ovc-ipc"
-version = "1.4.7"
+version = "1.4.8"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3611,7 +3611,7 @@ dependencies = [
 
 [[package]]
 name = "ovc-mcam"
-version = "1.4.7"
+version = "1.4.8"
 dependencies = [
  "anyhow",
  "image",
@@ -3622,7 +3622,7 @@ dependencies = [
 
 [[package]]
 name = "ovc-ml"
-version = "1.4.7"
+version = "1.4.8"
 dependencies = [
  "anyhow",
  "image",
@@ -3635,7 +3635,7 @@ dependencies = [
 
 [[package]]
 name = "ovc-vcam"
-version = "1.4.7"
+version = "1.4.8"
 dependencies = [
  "anyhow",
  "libc",
