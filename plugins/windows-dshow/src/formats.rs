@@ -19,7 +19,9 @@ pub const FPS: i64 = 30;
 pub const FRAME_100NS: i64 = 10_000_000 / FPS;
 
 /// Resolutions offered, most useful first (apps that just take the first entry get 720p).
-pub const RESOLUTIONS: [(u32, u32); 3] = [(1280, 720), (1920, 1080), (640, 480)];
+/// Browsers take the one closest to what the page asks for (often 640x360 or 640x480,
+/// sometimes 960x540 or 848x480), so the usual sizes are all here.
+pub const RESOLUTIONS: [(u32, u32); 7] = [(1280, 720), (1920, 1080), (960, 540), (640, 360), (848, 480), (640, 480), (320, 240)];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sub {

@@ -24,10 +24,16 @@ pub enum AnimKind {
     Wind,
     Sunshine,
     Fog,
+    Sparkles,
+    Fireworks,
+    Petals,
+    Butterflies,
+    Notes,
+    Disco,
 }
 
 impl AnimKind {
-    pub const ALL: [AnimKind; 15] = [
+    pub const ALL: [AnimKind; 21] = [
         AnimKind::Fire,
         AnimKind::Matrix,
         AnimKind::Snow,
@@ -43,6 +49,12 @@ impl AnimKind {
         AnimKind::Wind,
         AnimKind::Sunshine,
         AnimKind::Fog,
+        AnimKind::Sparkles,
+        AnimKind::Fireworks,
+        AnimKind::Petals,
+        AnimKind::Butterflies,
+        AnimKind::Notes,
+        AnimKind::Disco,
     ];
 
     /// Weather effects (for a weather lesson): shown together in the effect list.
@@ -67,6 +79,12 @@ impl AnimKind {
             AnimKind::Wind => "Wind",
             AnimKind::Sunshine => "Sunshine",
             AnimKind::Fog => "Fog",
+            AnimKind::Sparkles => "Sparkles",
+            AnimKind::Fireworks => "Fireworks",
+            AnimKind::Petals => "Flower petals",
+            AnimKind::Butterflies => "Butterflies",
+            AnimKind::Notes => "Music notes",
+            AnimKind::Disco => "Disco lights",
         }
     }
 
@@ -87,6 +105,12 @@ impl AnimKind {
             AnimKind::Wind => "wind",
             AnimKind::Sunshine => "sunshine",
             AnimKind::Fog => "fog",
+            AnimKind::Sparkles => "sparkles",
+            AnimKind::Fireworks => "fireworks",
+            AnimKind::Petals => "petals",
+            AnimKind::Butterflies => "butterflies",
+            AnimKind::Notes => "notes",
+            AnimKind::Disco => "disco",
         }
     }
 
@@ -239,7 +263,7 @@ impl Anim {
             splashes: Vec::new(),
             flash: 0.0,
             bolt: None,
-            next_bolt: 3.0,
+            next_bolt: if kind == AnimKind::Fireworks { 0.3 } else { 3.0 },
             fog: Vec::new(),
             lattice: Vec::new(),
         }
@@ -273,6 +297,8 @@ impl Anim {
             AnimKind::Wind => self.wind(rgba, wu, hu, dt, amount),
             AnimKind::Sunshine => self.sunshine(rgba, wu, hu, amount),
             AnimKind::Fog => self.fog(rgba, wu, hu, dt, amount),
+            AnimKind::Fireworks => self.fireworks(rgba, wu, hu, dt, amount),
+            AnimKind::Disco => self.disco(rgba, wu, hu, amount),
             _ => self.particles(rgba, wu, hu, dt, amount),
         }
     }
@@ -414,6 +440,10 @@ impl Anim {
             AnimKind::Balloons => ((5.0 + 15.0 * amount) as usize, true),
             AnimKind::Leaves => ((10.0 + 30.0 * amount) as usize, false),
             AnimKind::Fireflies => ((12.0 + 40.0 * amount) as usize, true),
+            AnimKind::Sparkles => ((30.0 + 90.0 * amount) as usize, false),
+            AnimKind::Petals => ((14.0 + 40.0 * amount) as usize, false),
+            AnimKind::Butterflies => ((4.0 + 10.0 * amount) as usize, true),
+            AnimKind::Notes => ((6.0 + 18.0 * amount) as usize, true),
             _ => (0, false),
         };
         let (wf, hf) = (w as f32, h as f32);
@@ -464,6 +494,25 @@ impl Anim {
                 AnimKind::Fireflies => {
                     let glow = 0.4 + 0.6 * ((t * 2.0 + p.phase * 2.0).sin() * 0.5 + 0.5);
                     glow_dot(rgba, w, h, p.x, p.y, p.size, p.color, glow);
+                }
+                AnimKind::Sparkles => {
+                    // Quick twinkles: each flashes, fades, flashes again.
+                    let tw = ((t * 3.0 + p.phase).sin() * 0.5 + 0.5).powi(3);
+                    if tw > 0.05 {
+                        sparkle(rgba, w, h, p.x, p.y, p.size * (0.4 + 0.6 * tw), p.color, (255.0 * tw) as u32);
+                    }
+                }
+                AnimKind::Petals => {
+                    let flip = (t * 2.0 + p.phase * 3.0).cos();
+                    petal(rgba, w, h, p.x, p.y, p.size, flip, p.phase + t * 0.8, p.color);
+                }
+                AnimKind::Butterflies => {
+                    let flap = (t * 9.0 + p.phase * 5.0).sin();
+                    butterfly(rgba, w, h, p.x, p.y, p.size, flap, p.color);
+                }
+                AnimKind::Notes => {
+                    let a = ((p.y / (hf * 0.3)).clamp(0.0, 1.0) * 240.0) as u32;
+                    note(rgba, w, h, p.x, p.y, p.size, p.phase > 3.14, p.color, a);
                 }
                 _ => {}
             }
@@ -733,6 +782,58 @@ impl Anim {
         apply_light_map(rgba, w, h, &map, mw, Light::Over([232, 236, 240]));
         self.fog = map;
     }
+    /// Fireworks: a burst every second or so in the upper part of the picture, sparks
+    /// flying out, falling and fading. Sparks live in `parts` (`phase` = age in seconds).
+    fn fireworks(&mut self, rgba: &mut [u8], w: usize, h: usize, dt: f32, amount: f32) {
+        let (wf, hf) = (w as f32, h as f32);
+        let s = hf / 720.0;
+        self.next_bolt -= dt;
+        if self.next_bolt <= 0.0 && self.parts.len() < 1500 {
+            self.next_bolt = self.rng.range(0.5, 1.4) * (1.3 - amount * 0.7);
+            const C: [[u8; 3]; 7] = [[255, 80, 80], [255, 200, 60], [90, 220, 255], [140, 255, 120], [230, 120, 255], [255, 140, 200], [255, 255, 255]];
+            let color = C[self.rng.next() as usize % C.len()];
+            let (bx, by) = (self.rng.range(0.15 * wf, 0.85 * wf), self.rng.range(0.1 * hf, 0.45 * hf));
+            let n = (50.0 + 60.0 * amount) as usize;
+            let speed = self.rng.range(160.0, 260.0) * s;
+            for k in 0..n {
+                let a = k as f32 / n as f32 * std::f32::consts::TAU + self.rng.range(-0.05, 0.05);
+                let v = speed * self.rng.range(0.6, 1.0);
+                self.parts.push(Particle { x: bx, y: by, vx: a.cos() * v, vy: a.sin() * v, size: self.rng.range(2.0, 3.5) * s, phase: 0.0, color });
+            }
+        }
+        let g = 140.0 * s;
+        for p in &mut self.parts {
+            p.phase += dt;
+            p.vx *= 1.0 - 1.6 * dt;
+            p.vy = p.vy * (1.0 - 1.6 * dt) + g * dt;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+        }
+        self.parts.retain(|p| p.phase < 1.6 && p.y < hf + 10.0);
+        for p in &self.parts {
+            let life = 1.0 - p.phase / 1.6;
+            // Twinkle as they fade.
+            let flick = if p.phase > 0.8 && ((p.x as i32 + (p.phase * 30.0) as i32) & 3) == 0 { 0.3 } else { 1.0 };
+            glow_dot(rgba, w, h, p.x, p.y, p.size, p.color, life * flick);
+        }
+    }
+
+    /// Disco: the room a little darker, colored spotlights sweeping over the picture.
+    fn disco(&mut self, rgba: &mut [u8], w: usize, h: usize, amount: f32) {
+        let (wf, hf) = (w as f32, h as f32);
+        let t = self.t;
+        let dim = 0.72 - 0.15 * amount;
+        ColorMatrix::channels([dim; 3], [0.0; 3]).apply_in_place(&mut rgba[..w * h * 4]);
+        const C: [[u8; 3]; 5] = [[255, 40, 120], [40, 140, 255], [60, 255, 120], [255, 210, 40], [190, 70, 255]];
+        let r = hf * 0.26;
+        for (k, c) in C.iter().enumerate() {
+            let kf = k as f32;
+            let x = wf * (0.5 + 0.42 * (t * (0.5 + kf * 0.13) + kf * 1.7).sin());
+            let y = hf * (0.45 + 0.38 * (t * (0.37 + kf * 0.11) + kf * 2.9).cos());
+            spot(rgba, w, h, x, y, r, *c, (110.0 + 80.0 * amount) as u32);
+        }
+    }
+
     fn spawn(&mut self, wf: f32, hf: f32, s: f32, anywhere: bool, rising: bool) -> Particle {
         let r = &mut self.rng;
         let x = r.range(0.0, wf);
@@ -781,6 +882,28 @@ impl Anim {
             AnimKind::Fireflies => {
                 let y = if anywhere { y } else { hf + r.range(5.0, 40.0) * s };
                 Particle { x, y, vx: r.range(-15.0, 15.0) * s, vy: -r.range(10.0, 30.0) * s, size: r.range(4.0, 8.0) * s, phase, color: [255, 236, 90] }
+            }
+            AnimKind::Sparkles => {
+                const C: [[u8; 3]; 5] = [[255, 255, 255], [255, 230, 120], [255, 170, 230], [170, 220, 255], [200, 255, 200]];
+                let color = C[r.next() as usize % C.len()];
+                Particle { x, y, vx: r.range(-5.0, 5.0) * s, vy: r.range(8.0, 25.0) * s, size: r.range(12.0, 26.0) * s, phase, color }
+            }
+            AnimKind::Petals => {
+                const C: [[u8; 3]; 4] = [[255, 183, 207], [255, 205, 222], [250, 160, 190], [255, 228, 236]];
+                let color = C[r.next() as usize % C.len()];
+                Particle { x, y, vx: r.range(10.0, 45.0) * s, vy: r.range(40.0, 80.0) * s, size: r.range(12.0, 20.0) * s, phase, color }
+            }
+            AnimKind::Butterflies => {
+                const C: [[u8; 3]; 5] = [[255, 140, 0], [80, 150, 255], [255, 220, 40], [230, 80, 180], [120, 220, 120]];
+                let color = C[r.next() as usize % C.len()];
+                let y = if anywhere { y } else { hf + r.range(20.0, 80.0) * s };
+                Particle { x, y, vx: r.range(-25.0, 25.0) * s, vy: -r.range(30.0, 60.0) * s, size: r.range(22.0, 34.0) * s, phase, color }
+            }
+            AnimKind::Notes => {
+                const C: [[u8; 3]; 5] = [[40, 40, 60], [230, 50, 90], [40, 120, 230], [250, 170, 20], [130, 60, 200]];
+                let color = C[r.next() as usize % C.len()];
+                let y = if anywhere { y } else { hf + r.range(20.0, 60.0) * s };
+                Particle { x, y, vx: r.range(-12.0, 12.0) * s, vy: -r.range(50.0, 95.0) * s, size: r.range(18.0, 30.0) * s, phase, color }
             }
             _ => {
                 let size = r.range(8.0, 26.0) * s;
@@ -1039,6 +1162,134 @@ fn glow_dot(px: &mut [u8], w: usize, h: usize, cx: f32, cy: f32, r: f32, color: 
                 let a = ((1.0 - d).powi(3) * 255.0 * glow) as u32;
                 screen(px, (y * w + x) * 4, color, a);
             }
+        }
+    }
+}
+
+/// A soft round spotlight (screen blend), brightest in the middle.
+#[allow(clippy::too_many_arguments)]
+fn spot(px: &mut [u8], w: usize, h: usize, cx: f32, cy: f32, r: f32, color: [u8; 3], alpha: u32) {
+    // Drawn on every second pixel row and column pair (2x2 blocks): it is soft anyway.
+    let (x0, x1) = ((cx - r).floor().max(0.0) as usize, ((cx + r).ceil().max(0.0) as usize).min(w));
+    let (y0, y1) = ((cy - r).floor().max(0.0) as usize, ((cy + r).ceil().max(0.0) as usize).min(h));
+    let inv = 1.0 / (r * r);
+    for y in (y0..y1).step_by(2) {
+        for x in (x0..x1).step_by(2) {
+            let d2 = ((x as f32 + 1.0 - cx).powi(2) + (y as f32 + 1.0 - cy).powi(2)) * inv;
+            if d2 < 1.0 {
+                let a = ((1.0 - d2) * (1.0 - d2) * alpha as f32) as u32;
+                for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                    if y + dy < h && x + dx < w {
+                        screen(px, ((y + dy) * w + x + dx) * 4, color, a);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A falling flower petal: a rounded teardrop that turns (`angle`) and tumbles (`flip`).
+#[allow(clippy::too_many_arguments)]
+fn petal(px: &mut [u8], w: usize, h: usize, cx: f32, cy: f32, r: f32, flip: f32, angle: f32, color: [u8; 3]) {
+    let (sn, cs) = angle.sin_cos();
+    let wid = (flip.abs() * 0.6 + 0.15) * r;
+    let (x0, x1) = ((cx - r).floor().max(0.0) as usize, ((cx + r).ceil().max(0.0) as usize).min(w));
+    let (y0, y1) = ((cy - r).floor().max(0.0) as usize, ((cy + r).ceil().max(0.0) as usize).min(h));
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            let (u, v) = ((dx * cs + dy * sn) / r, (-dx * sn + dy * cs) / wid.max(0.5));
+            // Teardrop: wider toward +u.
+            let half = 0.55 + 0.45 * u;
+            if u.abs() < 1.0 && v.abs() < half {
+                let shade = 1.0 - 0.25 * (v / half).abs();
+                let c = color.map(|k| (k as f32 * shade).min(255.0) as u8);
+                blend(px, (y * w + x) * 4, c, 225);
+            }
+        }
+    }
+}
+
+/// A butterfly: two pairs of wings that flap (their width follows `flap`) and a body.
+#[allow(clippy::too_many_arguments)]
+fn butterfly(px: &mut [u8], w: usize, h: usize, cx: f32, cy: f32, r: f32, flap: f32, color: [u8; 3]) {
+    let open = 0.2 + 0.8 * flap.abs();
+    let dark = color.map(|k| (k as u32 * 55 / 100) as u8);
+    for (side, sx) in [(-1.0f32, -1.0f32), (1.0, 1.0)] {
+        let _ = side;
+        // Upper (bigger) and lower wing on this side.
+        for (oy, ry, rx) in [(-0.25f32, 0.55f32, 0.6f32), (0.35, 0.38, 0.42)] {
+            let rxp = rx * r * open;
+            let ccx = cx + sx * rxp * 0.95;
+            let ccy = cy + oy * r;
+            let ryp = ry * r;
+            let (x0, x1) = ((ccx - rxp).floor().max(0.0) as usize, ((ccx + rxp).ceil().max(0.0) as usize).min(w));
+            let (y0, y1) = ((ccy - ryp).floor().max(0.0) as usize, ((ccy + ryp).ceil().max(0.0) as usize).min(h));
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let (dx, dy) = ((x as f32 + 0.5 - ccx) / rxp.max(0.5), (y as f32 + 0.5 - ccy) / ryp);
+                    let d = dx * dx + dy * dy;
+                    if d < 1.0 {
+                        let c = if d > 0.72 { dark } else if d < 0.12 { [255, 255, 255] } else { color };
+                        blend(px, (y * w + x) * 4, c, 235);
+                    }
+                }
+            }
+        }
+    }
+    // Body.
+    let (bx0, bx1) = ((cx - r * 0.07).max(0.0) as usize, ((cx + r * 0.07).max(0.0) as usize + 1).min(w));
+    let (by0, by1) = ((cy - r * 0.55).max(0.0) as usize, ((cy + r * 0.6).max(0.0) as usize).min(h));
+    for y in by0..by1 {
+        for x in bx0..bx1 {
+            blend(px, (y * w + x) * 4, [40, 30, 30], 240);
+        }
+    }
+}
+
+/// A music note: an oval head, a stem and (`double`) a beamed second note, else a flag.
+#[allow(clippy::too_many_arguments)]
+fn note(px: &mut [u8], w: usize, h: usize, cx: f32, cy: f32, r: f32, double: bool, color: [u8; 3], alpha: u32) {
+    let head = |px: &mut [u8], hx: f32, hy: f32| {
+        let (rx, ry) = (r * 0.32, r * 0.22);
+        let (x0, x1) = ((hx - rx).floor().max(0.0) as usize, ((hx + rx).ceil().max(0.0) as usize).min(w));
+        let (y0, y1) = ((hy - ry * 1.4).floor().max(0.0) as usize, ((hy + ry * 1.4).ceil().max(0.0) as usize).min(h));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                // Tilted oval.
+                let (dx, dy) = (x as f32 + 0.5 - hx, y as f32 + 0.5 - hy);
+                let (u, v) = ((dx * 0.94 + dy * 0.34) / rx, (-dx * 0.34 + dy * 0.94) / ry);
+                if u * u + v * v < 1.0 {
+                    blend(px, (y * w + x) * 4, color, alpha);
+                }
+            }
+        }
+    };
+    let stem_w = (r * 0.07).max(1.5);
+    let top = cy - r * 1.1;
+    let bar = |px: &mut [u8], x0: f32, x1: f32, y0: f32, y1: f32| {
+        let (xa, xb) = (x0.max(0.0) as usize, (x1.max(0.0) as usize).min(w));
+        let (ya, yb) = (y0.max(0.0) as usize, (y1.max(0.0) as usize).min(h));
+        for y in ya..yb {
+            for x in xa..xb {
+                blend(px, (y * w + x) * 4, color, alpha);
+            }
+        }
+    };
+    let sx = cx + r * 0.27;
+    head(px, cx, cy);
+    bar(px, sx - stem_w, sx, top, cy);
+    if double {
+        let (cx2, cy2) = (cx + r * 0.75, cy - r * 0.12);
+        head(px, cx2, cy2);
+        let sx2 = cx2 + r * 0.27;
+        bar(px, sx2 - stem_w, sx2, top - r * 0.12, cy2);
+        bar(px, sx - stem_w, sx2, top - r * 0.12, top + r * 0.12);
+    } else {
+        // Flag: a short slanted bar.
+        for k in 0..(r * 0.45) as i32 {
+            let y = top + k as f32;
+            bar(px, sx, sx + r * 0.32 - k as f32 * 0.35, y, y + 1.0);
         }
     }
 }

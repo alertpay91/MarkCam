@@ -169,10 +169,15 @@ pub enum Filter {
     Vivid,
     Fade,
     Invert,
+    Golden,
+    Pastel,
+    Rose,
+    BlueTone,
+    Mint,
 }
 
 impl Filter {
-    pub const ALL: [Filter; 10] = [
+    pub const ALL: [Filter; 15] = [
         Filter::None,
         Filter::BlackWhite,
         Filter::Noir,
@@ -182,6 +187,11 @@ impl Filter {
         Filter::Cool,
         Filter::Vivid,
         Filter::Fade,
+        Filter::Golden,
+        Filter::Pastel,
+        Filter::Rose,
+        Filter::BlueTone,
+        Filter::Mint,
         Filter::Invert,
     ];
 
@@ -197,6 +207,11 @@ impl Filter {
             Filter::Vivid => "Vivid",
             Filter::Fade => "Fade",
             Filter::Invert => "Invert",
+            Filter::Golden => "Golden hour",
+            Filter::Pastel => "Pastel",
+            Filter::Rose => "Rose",
+            Filter::BlueTone => "Blue tone",
+            Filter::Mint => "Mint",
         }
     }
 
@@ -212,6 +227,11 @@ impl Filter {
             Filter::Vivid => "vivid",
             Filter::Fade => "fade",
             Filter::Invert => "invert",
+            Filter::Golden => "golden",
+            Filter::Pastel => "pastel",
+            Filter::Rose => "rose",
+            Filter::BlueTone => "bluetone",
+            Filter::Mint => "mint",
         }
     }
 
@@ -239,6 +259,16 @@ impl Filter {
             Filter::Vivid => ColorMatrix::saturation(1.5).then(&ColorMatrix::contrast(1.08, 0.0)),
             Filter::Fade => ColorMatrix::saturation(0.75).then(&ColorMatrix::contrast(0.78, 18.0)),
             Filter::Invert => ColorMatrix::channels([-1.0; 3], [255.0; 3]),
+            // Late-afternoon sun: warm, a little richer, soft highlights.
+            Filter::Golden => ColorMatrix::saturation(1.15)
+                .then(&ColorMatrix::channels([1.1, 1.0, 0.78], [14.0, 6.0, 0.0]))
+                .then(&ColorMatrix::contrast(0.95, 4.0)),
+            // Soft and light, washed colors.
+            Filter::Pastel => ColorMatrix::saturation(0.7).then(&ColorMatrix::contrast(0.72, 52.0)).then(&ColorMatrix::channels([1.0, 0.98, 1.03], [4.0, 0.0, 6.0])),
+            Filter::Rose => ColorMatrix::saturation(0.85).then(&ColorMatrix::channels([1.08, 0.94, 1.0], [18.0, 0.0, 10.0])),
+            // Cyanotype: one blue ink.
+            Filter::BlueTone => ColorMatrix::saturation(0.0).then(&ColorMatrix::channels([0.62, 0.86, 1.08], [0.0, 10.0, 34.0])),
+            Filter::Mint => ColorMatrix::saturation(0.9).then(&ColorMatrix::channels([0.92, 1.05, 0.98], [0.0, 12.0, 8.0])),
         }
     }
 }
@@ -303,10 +333,15 @@ pub enum WarpKind {
     Quad,
     Wave,
     Pixelate,
+    MirrorBottom,
+    Four,
+    Tall,
+    Wide,
+    Ripple,
 }
 
 impl WarpKind {
-    pub const ALL: [WarpKind; 11] = [
+    pub const ALL: [WarpKind; 16] = [
         WarpKind::None,
         WarpKind::Bulge,
         WarpKind::Pinch,
@@ -318,6 +353,11 @@ impl WarpKind {
         WarpKind::Quad,
         WarpKind::Wave,
         WarpKind::Pixelate,
+        WarpKind::MirrorBottom,
+        WarpKind::Four,
+        WarpKind::Tall,
+        WarpKind::Wide,
+        WarpKind::Ripple,
     ];
 
     pub fn name(self) -> &'static str {
@@ -333,6 +373,11 @@ impl WarpKind {
             WarpKind::Quad => "Kaleidoscope",
             WarpKind::Wave => "Wave",
             WarpKind::Pixelate => "Pixelate",
+            WarpKind::MirrorBottom => "Mirror bottom",
+            WarpKind::Four => "Four of me",
+            WarpKind::Tall => "Tall and thin",
+            WarpKind::Wide => "Short and wide",
+            WarpKind::Ripple => "Water ripple",
         }
     }
 
@@ -349,11 +394,21 @@ impl WarpKind {
             WarpKind::Quad => "quad",
             WarpKind::Wave => "wave",
             WarpKind::Pixelate => "pixelate",
+            WarpKind::MirrorBottom => "mirror_bottom",
+            WarpKind::Four => "four",
+            WarpKind::Tall => "tall",
+            WarpKind::Wide => "wide",
+            WarpKind::Ripple => "ripple",
         }
     }
 
     pub fn from_id(s: &str) -> WarpKind {
         WarpKind::ALL.into_iter().find(|k| k.id() == s).unwrap_or(WarpKind::None)
+    }
+
+    /// Picture-only kinds with nothing to set (no strength slider).
+    pub fn fixed(self) -> bool {
+        matches!(self, WarpKind::MirrorLeft | WarpKind::MirrorRight | WarpKind::MirrorTop | WarpKind::MirrorBottom | WarpKind::Quad | WarpKind::Four)
     }
 
     /// Whether it acts around a movable center (bulge, pinch, swirl).
@@ -381,7 +436,7 @@ impl Default for Warp {
 
 impl Warp {
     pub fn is_active(&self) -> bool {
-        self.kind != WarpKind::None && (self.strength > 0.001 || matches!(self.kind, WarpKind::MirrorLeft | WarpKind::MirrorRight | WarpKind::MirrorTop | WarpKind::Quad))
+        self.kind != WarpKind::None && (self.strength > 0.001 || self.kind.fixed())
     }
 
     /// Distort `src` → `dst` (both `w*h*4` RGBA). `t` is time in seconds (animated kinds).
@@ -414,6 +469,74 @@ impl Warp {
                 for y in 0..h {
                     let sy = if y < h / 2 { y } else { h - 1 - y };
                     dst[y * w * 4..(y + 1) * w * 4].copy_from_slice(&src[sy * w * 4..(sy + 1) * w * 4]);
+                }
+            }
+            WarpKind::MirrorBottom => {
+                for y in 0..h {
+                    let sy = if y >= h / 2 { y } else { h - 1 - y };
+                    dst[y * w * 4..(y + 1) * w * 4].copy_from_slice(&src[sy * w * 4..(sy + 1) * w * 4]);
+                }
+            }
+            WarpKind::Four => {
+                // The whole picture at half size, four times (averaging 2x2 so it stays smooth).
+                let (hw, hh) = (w / 2, h / 2);
+                for y in 0..h {
+                    let sy = ((y % hh.max(1)) * 2).min(h - 2);
+                    for x in 0..w {
+                        let sx = ((x % hw.max(1)) * 2).min(w - 2);
+                        let (a, b) = ((sy * w + sx) * 4, ((sy + 1) * w + sx) * 4);
+                        let d = (y * w + x) * 4;
+                        for c in 0..4 {
+                            dst[d + c] = ((src[a + c] as u32 + src[a + 4 + c] as u32 + src[b + c] as u32 + src[b + 4 + c] as u32 + 2) / 4) as u8;
+                        }
+                    }
+                }
+            }
+            WarpKind::Tall | WarpKind::Wide => {
+                // Stretch around the center: a funhouse mirror.
+                let k = 1.0 + s * 0.8;
+                let (cx, cy) = (self.cx.clamp(0.0, 1.0) * w as f32, self.cy.clamp(0.0, 1.0) * h as f32);
+                let tall = self.kind == WarpKind::Tall;
+                let xmap: Vec<usize> = (0..w)
+                    .map(|x| {
+                        let f = x as f32 + 0.5 - cx;
+                        // Wide: stretch sideways only (a tall picture stays whole: no smeared edges).
+                        let sx = if tall { x as f32 } else { cx + f / k };
+                        (sx.max(0.0) as usize).min(w - 1)
+                    })
+                    .collect();
+                for y in 0..h {
+                    let f = y as f32 + 0.5 - cy;
+                    let sy = if tall { cy + f / k } else { y as f32 };
+                    let sy = (sy.max(0.0) as usize).min(h - 1);
+                    let (srow, drow) = (&src[sy * w * 4..(sy + 1) * w * 4], &mut dst[y * w * 4..(y + 1) * w * 4]);
+                    for (x, &sx) in xmap.iter().enumerate() {
+                        drow[x * 4..x * 4 + 4].copy_from_slice(&srow[sx * 4..sx * 4 + 4]);
+                    }
+                }
+            }
+            WarpKind::Ripple => {
+                // Rings spreading from the center like a stone dropped in water.
+                let (cx, cy) = (self.cx.clamp(0.0, 1.0) * w as f32, self.cy.clamp(0.0, 1.0) * h as f32);
+                let amp = s * 0.03 * h as f32 + 0.5;
+                let wl = h as f32 / 9.0;
+                const N: usize = 1024;
+                let table: Vec<f32> = (0..N).map(|i| (i as f32 / N as f32 * 2.0 * PI).sin()).collect();
+                let phase = t * 5.0;
+                for y in 0..h {
+                    let dy = y as f32 + 0.5 - cy;
+                    for x in 0..w {
+                        let dx = x as f32 + 0.5 - cx;
+                        let r = (dx * dx + dy * dy).sqrt().max(1.0);
+                        let a = (r / wl - phase) / (2.0 * PI);
+                        let sn = table[((a - a.floor()) * N as f32) as usize % N];
+                        // Calmer far from the center.
+                        let off = amp * sn * (1.0 - (r / h as f32).min(0.9));
+                        let sx = (x as f32 + dx / r * off).clamp(0.0, (w - 1) as f32) as usize;
+                        let sy = (y as f32 + dy / r * off).clamp(0.0, (h - 1) as f32) as usize;
+                        let (d, si) = ((y * w + x) * 4, (sy * w + sx) * 4);
+                        dst[d..d + 4].copy_from_slice(&src[si..si + 4]);
+                    }
                 }
             }
             WarpKind::Quad => {
@@ -601,10 +724,28 @@ pub enum Look {
     Comic,
     Sketch,
     Thermal,
+    OldTv,
+    NightVision,
+    PopArt,
+    Glitch,
+    Halftone,
 }
 
 impl Look {
-    pub const ALL: [Look; 7] = [Look::None, Look::Neon, Look::Electric, Look::Contours, Look::Comic, Look::Sketch, Look::Thermal];
+    pub const ALL: [Look; 12] = [
+        Look::None,
+        Look::Neon,
+        Look::Electric,
+        Look::Contours,
+        Look::Comic,
+        Look::Sketch,
+        Look::Thermal,
+        Look::OldTv,
+        Look::NightVision,
+        Look::PopArt,
+        Look::Glitch,
+        Look::Halftone,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -615,6 +756,11 @@ impl Look {
             Look::Comic => "Comic",
             Look::Sketch => "Pencil sketch",
             Look::Thermal => "Thermal camera",
+            Look::OldTv => "Old TV",
+            Look::NightVision => "Night vision",
+            Look::PopArt => "Pop art",
+            Look::Glitch => "Glitch",
+            Look::Halftone => "Comic dots",
         }
     }
 
@@ -627,6 +773,11 @@ impl Look {
             Look::Comic => "comic",
             Look::Sketch => "sketch",
             Look::Thermal => "thermal",
+            Look::OldTv => "oldtv",
+            Look::NightVision => "nightvision",
+            Look::PopArt => "popart",
+            Look::Glitch => "glitch",
+            Look::Halftone => "halftone",
         }
     }
 
@@ -641,6 +792,8 @@ pub struct LookRenderer {
     luma: Vec<u8>,
     edge: Vec<u8>,
     frame: u32,
+    /// The picture before restyling (looks that move pixels around: glitch, dots).
+    copy: Vec<u8>,
 }
 
 /// Cheap integer hash → 0..=255.
@@ -689,13 +842,18 @@ impl LookRenderer {
         for (l, p) in self.luma.iter_mut().zip(rgba.chunks_exact(4)) {
             *l = ((p[0] as u32 * 77 + p[1] as u32 * 150 + p[2] as u32 * 29) >> 8) as u8;
         }
+        if matches!(look, Look::Glitch | Look::Halftone) {
+            self.copy.clear();
+            self.copy.extend_from_slice(&rgba[..n * 4]);
+        }
+        let needs_edges = !matches!(look, Look::Thermal | Look::OldTv | Look::NightVision | Look::PopArt | Look::Glitch | Look::Halftone);
         // Sobel magnitude (|gx| + |gy|), borders left at 0.
         let gain: i32 = match look {
             Look::Comic | Look::Contours => 3,
             Look::Sketch => 2,
             _ => 4,
         };
-        for y in 1..hu - 1 {
+        for y in (1..hu - 1).filter(|_| needs_edges) {
             let (r0, r1, r2) = ((y - 1) * wu, y * wu, (y + 1) * wu);
             let l = &self.luma;
             for x in 1..wu - 1 {
@@ -713,7 +871,23 @@ impl LookRenderer {
         // Electricity flickers: a new brightness every few frames, sparks along the edges.
         let flick = 150 + hash8(frame / 3, 7, 1) / 2;
         let hue_shift = t * 0.15;
+        // Old TV: a brighter band rolling down; Glitch: torn bands that change every few frames.
+        let roll = (t * 0.12).fract() * h as f32;
+        let gseed = frame / 4;
+        let glitch_amt = (hash8(gseed, 11, 5) as i32 - 60).max(0) as f32 / 195.0; // calm most of the time
+        let cell = (h as usize / 90).max(5);
+        let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+        let rmax2 = cx * cx + cy * cy;
         for y in 0..hu {
+            // Glitch: this row's band shifts sideways and its color channels split.
+            let (gshift, split) = if look == Look::Glitch {
+                let band = y as u32 / (hu as u32 / 24).max(1);
+                let hit = hash8(band, gseed, 9) < (40.0 + 140.0 * glitch_amt) as u32;
+                let sh = if hit { (hash8(band, gseed, 13) as i32 - 128) * wu as i32 / 1600 } else { 0 };
+                (sh, (4.0 + 18.0 * glitch_amt) as i32 * wu as i32 / 1280)
+            } else {
+                (0, 0)
+            };
             // Electricity: rows jitter sideways a little (the crackle).
             let jit = if look == Look::Electric { (hash8(y as u32 / 6, frame / 2, 3) as i32 - 128) / 64 } else { 0 };
             for x in 0..wu {
@@ -771,6 +945,74 @@ impl LookRenderer {
                         [v.min(255) as u8, (v * 250 / 255) as u8, (v * 238 / 255) as u8]
                     }
                     Look::Thermal => thermal(self.luma[i] as u32),
+                    Look::OldTv => {
+                        // Grey-blue picture, scanlines, grain and the rolling band.
+                        let l = self.luma[i] as i32;
+                        let scan = if y % 3 == 0 { 70 } else { 100 };
+                        let grain = hash8(x as u32 / 2, y as u32 / 2, frame) as i32 / 8 - 16;
+                        let band = (1.0 - ((y as f32 - roll).abs() / (h as f32 * 0.06)).min(1.0)) * 30.0;
+                        let v = ((l + grain + band as i32 + 10) * scan / 100).clamp(0, 255);
+                        [v as u8, (v * 102 / 100).min(255) as u8, (v * 108 / 100).min(255) as u8]
+                    }
+                    Look::NightVision => {
+                        // Bright green from the light there is, grain, a round scope.
+                        let l = self.luma[i] as i32;
+                        let grain = hash8(x as u32, y as u32, frame) as i32 / 5 - 25;
+                        let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+                        let scope = (1.25 - (dx * dx + dy * dy) / rmax2 * 1.6).clamp(0.0, 1.0);
+                        let v = (((l * 3 / 2 + 18 + grain).clamp(0, 255)) as f32 * scope) as i32;
+                        [(v / 5) as u8, v.min(255) as u8, (v / 4) as u8]
+                    }
+                    Look::PopArt => {
+                        // Four of me, each in its own two bold colors (luma from the half-size
+                        // picture in that quarter).
+                        let (hw, hh) = (wu / 2, hu / 2);
+                        let (qx, qy) = ((x >= hw) as usize, (y >= hh) as usize);
+                        let (sx, sy) = (((x - qx * hw) * 2).min(wu - 1), ((y - qy * hh) * 2).min(hu - 1));
+                        let l = self.luma[sy * wu + sx];
+                        const PAL: [[[u8; 3]; 3]; 4] = [
+                            [[230, 20, 110], [255, 220, 0], [255, 250, 230]],
+                            [[20, 60, 200], [0, 220, 210], [250, 245, 160]],
+                            [[110, 20, 160], [255, 120, 0], [255, 230, 120]],
+                            [[0, 140, 70], [240, 40, 60], [255, 200, 220]],
+                        ];
+                        let p = &PAL[qy * 2 + qx];
+                        if l < 85 {
+                            p[0]
+                        } else if l < 160 {
+                            p[1]
+                        } else {
+                            p[2]
+                        }
+                    }
+                    Look::Glitch => {
+                        let src = |xx: i32, ch: usize| self.copy[(y * wu + (xx).clamp(0, wu as i32 - 1) as usize) * 4 + ch];
+                        let xi = x as i32 + gshift;
+                        let mut o = [src(xi + split, 0), src(xi, 1), src(xi - split, 2)];
+                        // Now and then a row of digital noise.
+                        if hash8(y as u32 / 2, gseed, 21) < (3.0 + 12.0 * glitch_amt) as u32 {
+                            let v = hash8(x as u32 / 6, y as u32, frame) as u8;
+                            o = [v, v / 2, v];
+                        }
+                        o
+                    }
+                    Look::Halftone => {
+                        // Printed comic: a dot per cell, its size from how dark the cell is, in
+                        // the cell's color, on paper.
+                        let (bx, by) = (x / cell * cell + cell / 2, y / cell * cell + cell / 2);
+                        let (bx, by) = (bx.min(wu - 1), by.min(hu - 1));
+                        let ci = (by * wu + bx) * 4;
+                        let c = [self.copy[ci], self.copy[ci + 1], self.copy[ci + 2]];
+                        let l = self.luma[by * wu + bx] as f32 / 255.0;
+                        let r = (1.0 - l).sqrt() * cell as f32 * 0.72;
+                        let (dx, dy) = (x as f32 + 0.5 - bx as f32, y as f32 + 0.5 - by as f32);
+                        if dx * dx + dy * dy <= r * r {
+                            // Ink: the color, a bit deeper.
+                            [0, 1, 2].map(|k| (c[k] as u32 * 85 / 100) as u8)
+                        } else {
+                            [252, 246, 232]
+                        }
+                    }
                 };
                 px[0] = mix(px[0], out[0]);
                 px[1] = mix(px[1], out[1]);

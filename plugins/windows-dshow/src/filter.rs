@@ -177,6 +177,7 @@ fn stream(sh: Arc<Shared>, pipe: Pipe, fmt: Format, stop: Arc<AtomicBool>) {
     let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
     let mut src = RingSource::new();
     let mut scaled = Vec::new();
+    let mut scaler = convert::Scaler::default();
     let mut placeholder: Vec<u8> = Vec::new();
     let need = fmt.image_size();
     // Deliver each Studio frame as soon as it lands instead of on our own fixed 30 fps
@@ -230,7 +231,7 @@ fn stream(sh: Arc<Shared>, pipe: Pipe, fmt: Format, stop: Arc<AtomicBool>) {
                             if (sw, sh_) == (fmt.w, fmt.h) {
                                 convert::convert(data, fmt.w, fmt.h, fmt.sub, dst);
                             } else {
-                                convert::fit_scale(data, sw, sh_, fmt.w, fmt.h, &mut scaled);
+                                scaler.fit_scale(data, sw, sh_, fmt.w, fmt.h, &mut scaled);
                                 convert::convert(&scaled, fmt.w, fmt.h, fmt.sub, dst);
                             }
                         }

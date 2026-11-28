@@ -70,6 +70,8 @@ pub struct Settings {
     pub recent_media: Vec<String>,
     /// IP cameras / phones used before (stream addresses), newest first.
     pub ip_cameras: Vec<String>,
+    /// The webcams' own settings set in "Camera settings", per camera (`camctl::key`).
+    pub camera_controls: std::collections::BTreeMap<String, Vec<crate::camctl::Saved>>,
     /// Linux: "start when I log in" was turned on once by default (see apply_settings).
     pub login_start_set: bool,
     /// Link quality (max lines).
@@ -156,6 +158,7 @@ impl Default for Settings {
             last_link: String::new(),
             recent_media: Vec::new(),
             ip_cameras: Vec::new(),
+            camera_controls: Default::default(),
             login_start_set: false,
             link_quality: 360,
             vcam_on: true,
@@ -202,6 +205,10 @@ pub struct SavedLayer {
     /// Rotation in radians (freely placed layers).
     #[serde(default)]
     pub angle: f32,
+    /// Face stickers: moved from their usual place on the face (face units, dragged on
+    /// the preview).
+    #[serde(default)]
+    pub nudge: [f32; 2],
 }
 
 /// The app's data folder: `%APPDATA%\MarkCam` (settings, My Effects, face models,

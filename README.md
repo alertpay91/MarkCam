@@ -13,6 +13,12 @@ made by a teacher, for teachers. Windows 10 / 11 and Linux (Linux Mint 22, Ubunt
   (any text, Chinese too). Key **N**.
 - **Classroom phrases:** 84 speech bubbles in English with a Chinese translation.
 - **Weather:** rain, snow, thunderstorm, wind, sunshine, fog — over the whole picture.
+- **Whole-picture fun:** fireworks, disco lights, butterflies, music notes, flower petals,
+  sparkles; looks like pop art, comic dots, night vision, old TV, glitch; "four of me",
+  tall and thin, water ripple; color filters.
+- **Camera settings:** your webcam's own brightness, focus, white balance, exposure, zoom
+  and anti-flicker (50 / 60 Hz), set in the camera itself, remembered and set again every
+  time MarkCam starts (Windows; no Logitech software needed).
 - **Virtual background** with AI (no green screen needed) or a color key.
 - **Play videos from links** (YouTube…) into the class with sound, through the
   *MarkCam Microphone*. Share part of your screen. Freeze the picture.

@@ -25,6 +25,7 @@ fn open_folder(dir: &Path) {
     let _ = std::process::Command::new(opener).arg(dir).spawn();
 }
 mod banner;
+mod camctl;
 mod boost;
 mod maker;
 mod ipcam;
@@ -314,6 +315,9 @@ struct Overlay {
     /// `(center offset, size)` in face units, where the origin is the
     /// point between the eyes, +y points down the face, and 1 unit ≈ 0.84 × eye distance.
     anchor: Option<([f32; 2], [f32; 2])>,
+    /// Face sticker moved by the user from its usual place (face units; dragged on the
+    /// preview: a hat a little higher, glasses a little lower).
+    nudge: [f32; 2],
     /// Smoothed face pose `(cx, cy, unit, angle)` in pixels/radians, so stickers don't
     /// jitter with landmark noise.
     pose: Option<[f32; 4]>,
@@ -405,6 +409,7 @@ fn overlay_from_saved(s: &settings::SavedLayer) -> Option<Overlay> {
     ov.angle = s.angle;
     ov.opacity = s.opacity;
     ov.on = s.on;
+    ov.nudge = s.nudge;
     Some(ov)
 }
 
@@ -445,6 +450,7 @@ impl Overlay {
             scaled: Vec::new(),
             scaled_size: (0, 0),
             anchor: None,
+            nudge: [0.0, 0.0],
             pose: None,
             drawn: None,
             last_face: None,
@@ -583,7 +589,7 @@ impl Overlay {
         }
         let [mx, my, unit, angle] = *pose;
         let (sn, cs) = angle.sin_cos();
-        let (ox, oy) = (apos[0] * unit, apos[1] * unit);
+        let (ox, oy) = ((apos[0] + self.nudge[0]) * unit, (apos[1] + self.nudge[1]) * unit);
         let (cx, cy) = (mx + ox * cs - oy * sn, my + ox * sn + oy * cs);
         // Quantize the size so slow zooming doesn't re-resize the image every frame.
         // ~3% steps: small zooms keep the resized animation frames.
@@ -712,6 +718,8 @@ enum DragMode {
     Rotate,
     /// Moving the center of a bulge/pinch/swirl distortion.
     WarpCenter,
+    /// Moving a face sticker on the face (it keeps following the face).
+    FaceNudge,
 }
 
 /// The ONNX models the face tracker needs, with direct download URLs: UltraFace (MIT) finds
@@ -1507,7 +1515,17 @@ impl Fx {
                 None => ov.drawn = None,
             }
         }
+        // A narrower (4:3) app sees the picture with its sides trimmed (see the camera
+        // plugin's `fit`): keep the banner inside what it shows.
+        let inset = match self.vcam.consumer() {
+            Some((cw, ch)) if cw > 0 && ch > 0 && h > 0 => {
+                let r = (w as f32 / h as f32) / (cw as f32 / ch as f32);
+                if r > 1.005 && r <= 1.34 { (1.0 - 1.0 / r) / 2.0 } else { 0.0 }
+            }
+            _ => 0.0,
+        };
         if let Some(b) = &mut self.banner {
+            b.inset_x = inset;
             if !b.draw(&mut self.work, w, h) {
                 self.banner = None;
             }
@@ -1617,6 +1635,16 @@ struct Studio {
     pending_ipcam: Option<String>,
     /// IP cameras / phones used before (full stream addresses), newest first.
     ip_cameras: Vec<String>,
+    /// Camera settings window (the webcam's own hardware settings).
+    camctl_open: bool,
+    /// The camera it shows: (key, device, its settings).
+    camctl_dev: Option<(String, camctl::Device, Vec<camctl::Info>)>,
+    /// Remembered camera settings per camera (`camctl::key`), set again when it starts.
+    camera_controls: std::collections::BTreeMap<String, Vec<camctl::Saved>>,
+    /// The camera was streaming last frame (its settings are set again when it starts).
+    camctl_streaming: bool,
+    /// When the camera settings window last re-read the camera.
+    camctl_read: std::time::Instant,
     last_link: String,
     /// Videos and links played lately (see `Settings::recent_media`).
     recent_media: Vec<String>,
@@ -1743,6 +1771,11 @@ impl Studio {
             ipcam_dialog: None,
             pending_ipcam: None,
             ip_cameras: Vec::new(),
+            camctl_open: std::env::var_os("OVC_CAMCTL").is_some(),
+            camctl_dev: None,
+            camera_controls: Default::default(),
+            camctl_streaming: false,
+            camctl_read: std::time::Instant::now(),
             last_link: String::new(),
             recent_media: Vec::new(),
             login_start_set: false,
@@ -1906,6 +1939,7 @@ impl Studio {
         self.last_link = c.last_link.clone();
         self.recent_media = c.recent_media.clone();
         self.ip_cameras = c.ip_cameras.clone();
+        self.camera_controls = c.camera_controls.clone();
         // Linux: ClassIn (Chromium) lists the MarkCam camera only if MarkCam already runs when
         // ClassIn starts (v4l2loopback announces a camera once a picture is sent). Starting at
         // login, minimized, makes that the normal case. On once; the user can turn it off.
@@ -2376,6 +2410,7 @@ impl Studio {
             last_link: self.last_link.clone(),
             recent_media: self.recent_media.clone(),
             ip_cameras: self.ip_cameras.clone(),
+            camera_controls: self.camera_controls.clone(),
             login_start_set: self.login_start_set,
             link_quality: self.link_quality,
             vcam_on: fx.vcam.on,
@@ -2392,6 +2427,7 @@ impl Studio {
                         on: o.on,
                         remove_green: o.remove_green,
                         angle: o.angle,
+                        nudge: o.nudge,
                     })
                 })
                 .collect(),
@@ -2458,6 +2494,162 @@ impl Studio {
                     *pending = Some(self.open_camera(idx));
                 }
                 ui.close_menu();
+            }
+        }
+    }
+
+    /// "Camera settings": the webcam's own settings, changed live and remembered.
+    fn show_camctl(&mut self, ctx: &egui::Context) {
+        if !self.camctl_open {
+            self.camctl_dev = None;
+            return;
+        }
+        let cam = match self.current {
+            Spec::Camera { idx, .. } => camctl::nth_of(&self.cameras, idx),
+            _ => None,
+        };
+        let key = cam.as_ref().map(|(n, k)| camctl::key(n, *k));
+        // (Re)open when the camera changed.
+        if self.camctl_dev.as_ref().map(|d| &d.0) != key.as_ref() {
+            self.camctl_dev = cam.as_ref().and_then(|(name, nth)| {
+                let d = camctl::Device::open(name, *nth)?;
+                let infos = d.all();
+                Some((camctl::key(name, *nth), d, infos))
+            });
+        }
+        // Re-read once a second (auto values move; remembered settings land just after the
+        // camera starts), not while a slider is held.
+        if self.camctl_read.elapsed() >= std::time::Duration::from_secs(1) && !ctx.input(|i| i.pointer.any_down()) {
+            self.camctl_read = std::time::Instant::now();
+            if let Some((_, d, infos)) = &mut self.camctl_dev {
+                *infos = d.all();
+            }
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(1000));
+        let mut open = true;
+        let mut factory = false;
+        let mut changed: Vec<(camctl::Ctl, i32, bool)> = Vec::new();
+        egui::Window::new("Camera settings")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(400.0)
+            .default_pos([16.0, 64.0])
+            .show(ctx, |ui| {
+                ui.spacing_mut().slider_width = 270.0;
+                let Some((name, _)) = &cam else {
+                    ui.label("Camera settings are for a webcam: pick your camera in the menu at the top left.");
+                    return;
+                };
+                ui.label(egui::RichText::new(name).strong());
+                let Some((_, _, infos)) = &mut self.camctl_dev else {
+                    ui.label("This camera doesn't offer settings MarkCam can change.");
+                    return;
+                };
+                ui.label(
+                    egui::RichText::new(
+                        "These change the camera itself (like the maker's own app), not a filter. MarkCam remembers them \
+                         for this camera and sets them again every time it starts.",
+                    )
+                    .small()
+                    .color(theme::text_dim()),
+                );
+                ui.add_space(6.0);
+                let row = |ui: &mut egui::Ui, i: &mut camctl::Info, changed: &mut Vec<(camctl::Ctl, i32, bool)>| {
+                    use camctl::Ctl;
+                    let hint = i.ctl.hint();
+                    ui.horizontal(|ui| {
+                        let l = ui.label(i.ctl.label());
+                        if !hint.is_empty() {
+                            l.on_hover_text(hint);
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if i.ctl == Ctl::PowerLine {
+                                for (v, t) in [(2, "60 Hz"), (1, "50 Hz"), (0, "Off")] {
+                                    if ui.selectable_label(i.value == v, t).clicked() && i.value != v {
+                                        i.value = v;
+                                        changed.push((i.ctl, v, false));
+                                    }
+                                }
+                            } else if i.is_switch() {
+                                let mut on = i.value != 0;
+                                if ui.checkbox(&mut on, "").changed() {
+                                    i.value = on as i32;
+                                    changed.push((i.ctl, i.value, false));
+                                }
+                            } else if i.can_auto && ui.checkbox(&mut i.auto, "Auto").changed() {
+                                changed.push((i.ctl, i.value, i.auto));
+                            }
+                        });
+                    });
+                    if i.ctl == Ctl::PowerLine && i.value == 2 {
+                        ui.label(egui::RichText::new("Serbia and most of Europe use 50 Hz: pick 50 Hz if lights flicker or stripes roll.").small().color(theme::warn()));
+                    }
+                    if i.ctl != Ctl::PowerLine && !i.is_switch() {
+                        let mut v = i.value;
+                        let slider = egui::Slider::new(&mut v, i.min..=i.max).step_by(i.step as f64);
+                        let slider = match i.ctl {
+                            Ctl::WhiteBalance => slider.suffix(" K"),
+                            Ctl::Zoom => slider.custom_formatter(|v, _| format!("{:.1}×", v / 100.0)),
+                            Ctl::Exposure => slider.custom_formatter(|v, _| {
+                                if v < 0.0 { format!("1/{} s", 2f64.powf(-v).round()) } else { format!("{} s", 2f64.powf(v).round()) }
+                            }),
+                            _ => slider,
+                        };
+                        let resp = ui.add_enabled(!i.auto, slider);
+                        let resp = if hint.is_empty() { resp } else { resp.on_hover_text(hint) };
+                        if resp.changed() {
+                            i.value = v;
+                            changed.push((i.ctl, v, false));
+                        }
+                    }
+                    ui.add_space(2.0);
+                };
+                egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() - 220.0).show(ui, |ui| {
+                    for i in infos.iter_mut().filter(|i| !i.ctl.advanced()) {
+                        row(ui, i, &mut changed);
+                    }
+                    if infos.iter().any(|i| i.ctl.advanced()) {
+                        egui::CollapsingHeader::new("More").show(ui, |ui| {
+                            for i in infos.iter_mut().filter(|i| i.ctl.advanced()) {
+                                row(ui, i, &mut changed);
+                            }
+                        });
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Factory settings").on_hover_text("Back to the camera's own defaults (auto where it can) and forget what was set").clicked() {
+                        factory = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(egui::Button::new(egui::RichText::new("Done").color(egui::Color32::WHITE)).fill(theme::accent())).clicked() {
+                            self.camctl_open = false;
+                        }
+                    });
+                });
+            });
+        if !open {
+            self.camctl_open = false;
+        }
+        let Some((key, dev, infos)) = &mut self.camctl_dev else { return };
+        if factory {
+            dev.factory();
+            self.camera_controls.remove(key.as_str());
+            *infos = dev.all();
+            return;
+        }
+        if changed.is_empty() {
+            return;
+        }
+        let saved = self.camera_controls.entry(key.clone()).or_default();
+        for (ctl, value, auto) in changed {
+            dev.set(ctl, value, auto);
+            saved.retain(|s| s.id != ctl.id());
+            saved.push(camctl::Saved { id: ctl.id().into(), value, auto });
+            // The camera may adjust (turning auto off keeps the value it had picked).
+            if let (Some(now), Some(slot)) = (dev.query(ctl), infos.iter_mut().find(|i| i.ctl == ctl)) {
+                *slot = now;
             }
         }
     }
@@ -2656,6 +2848,18 @@ impl Studio {
         let modes = status.as_ref().map(|s| s.modes.clone()).unwrap_or_default();
         let mut pending: Option<Spec> = None;
         let have_face_models = self.face_models.is_some();
+        {
+            let streaming = matches!(self.current, Spec::Camera { .. }) && status.is_some() && !fx.camera_idle;
+            if streaming && !self.camctl_streaming {
+                if let Spec::Camera { idx, .. } = self.current {
+                    if let Some((name, nth)) = camctl::nth_of(&self.cameras, idx) {
+                        let saved = self.camera_controls.get(&camctl::key(&name, nth)).cloned().unwrap_or_default();
+                        camctl::apply_in_background(name, nth, saved);
+                    }
+                }
+            }
+            self.camctl_streaming = streaming;
+        }
         let face_active = self.tracker.is_some();
         let dl_status = self.download.as_ref().map(|d| d.status.lock().unwrap().clone());
         let mut want_download = false;
@@ -2804,7 +3008,16 @@ impl Studio {
                             .width(78.0)
                             .selected_text(format!("{} fps", self.sel_fps))
                             .show_ui(ui, |ui| self.fps_items(ui, &fps_list, &mut pending));
-                    } else if is_cam {
+                    }
+                    if is_cam
+                        && ui
+                            .add(egui::Button::new(if win_w < 1400.0 { "⚙" } else { "⚙ Camera" }).selected(self.camctl_open))
+                            .on_hover_text("Camera settings: brightness, focus, white balance, exposure, zoom, anti-flicker — in the camera itself, remembered for next time")
+                            .clicked()
+                    {
+                        self.camctl_open = !self.camctl_open;
+                    }
+                    if is_cam && tight {
                         ui.menu_button(format!("{}p · {}", self.sel_res.1, self.sel_fps), |ui| {
                             ui.menu_button(format!("Resolution: {}×{}", self.sel_res.0, self.sel_res.1), |ui| self.res_items(ui, &res_list, &modes, &mut pending));
                             ui.menu_button(format!("Frame rate: {} fps", self.sel_fps), |ui| self.fps_items(ui, &fps_list, &mut pending));
@@ -2923,7 +3136,10 @@ impl Studio {
                             // size cuts decode + processing roughly in proportion.
                             if let (Some((cw, ch)), Spec::Camera { idx, .. }) = (fx.vcam.consumer(), &self.current) {
                                 let idx = *idx;
-                                if (cw as u64 * ch as u64) < (fx.w as u64 * fx.h as u64) && res_list.contains(&(cw, ch)) {
+                                // Only for the same shape: a 4:3 app gets a trimmed 16:9 picture,
+                                // which is sharper than a 4:3 capture of the same size.
+                                let same_shape = (cw as u64 * fx.h as u64).abs_diff(ch as u64 * fx.w as u64) * 100 <= ch as u64 * fx.w as u64;
+                                if same_shape && (cw as u64 * ch as u64) < (fx.w as u64 * fx.h as u64) && res_list.contains(&(cw, ch)) {
                                     if ui
                                         .add(egui::Button::new(egui::RichText::new(format!("Use {cw}×{ch}")).color(theme::warn())))
                                         .on_hover_text(format!(
@@ -3652,6 +3868,17 @@ impl Studio {
                                                 if ui.add(egui::Slider::new(&mut deg, -180.0..=180.0).suffix("°").text("rotation")).on_hover_text("Or drag the ↻ knob above it on the preview (double-click it: straight)").changed() {
                                                     ov.angle = deg.to_radians();
                                                 }
+                                            } else {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        egui::RichText::new("Drag it on the preview to move it on your face (a hat higher, glasses lower).")
+                                                            .small()
+                                                            .color(theme::text_dim()),
+                                                    );
+                                                });
+                                                if ov.nudge != [0.0, 0.0] && ui.small_button("Back to its usual place").clicked() {
+                                                    ov.nudge = [0.0, 0.0];
+                                                }
                                             }
                                             ui.add(egui::Slider::new(&mut ov.opacity, 0.0..=1.0).text("opacity"));
                                             if ui
@@ -3696,6 +3923,42 @@ impl Studio {
 
                     Tab::Adjust => {
                         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                            // What is on now, and one click to a clean picture.
+                            let active = fx.anims.len()
+                                + (fx.warp.kind != WarpKind::None) as usize
+                                + (fx.look != Look::None) as usize
+                                + (fx.filter != Filter::None) as usize
+                                + (fx.vignette_amount > 0.0) as usize
+                                + fx.blur_on as usize
+                                + (fx.cg_on && !fx.cg.is_identity()) as usize;
+                            ui.horizontal(|ui| {
+                                if matches!(self.current, Spec::Camera { .. })
+                                    && ui
+                                        .button("⚙ Camera settings…")
+                                        .on_hover_text("The webcam's own brightness, focus, white balance, exposure, zoom and anti-flicker — remembered for next time")
+                                        .clicked()
+                                {
+                                    self.camctl_open = true;
+                                }
+                                if active > 0 {
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui
+                                            .button(format!("Turn all off ({active})"))
+                                            .on_hover_text("Weather, animations, distortion, look, filter, vignette, blur and color changes off (placed effects and the background stay)")
+                                            .clicked()
+                                        {
+                                            fx.anims.clear();
+                                            fx.warp.kind = WarpKind::None;
+                                            fx.look = Look::None;
+                                            fx.filter = Filter::None;
+                                            fx.vignette_amount = 0.0;
+                                            fx.blur_on = false;
+                                            fx.cg_on = false;
+                                        }
+                                    });
+                                }
+                            });
+                            ui.add_space(6.0);
                             theme::card(ui, |ui| {
                                 let mut on = fx.boost_on;
                                 if ui
@@ -3744,10 +4007,7 @@ impl Studio {
                                 });
                                 if fx.warp.kind != WarpKind::None {
                                     ui.add_space(4.0);
-                                    if !matches!(
-                                        fx.warp.kind,
-                                        WarpKind::MirrorLeft | WarpKind::MirrorRight | WarpKind::MirrorTop | WarpKind::Quad
-                                    ) {
+                                    if !fx.warp.kind.fixed() {
                                         ui.add(egui::Slider::new(&mut fx.warp.strength, 0.0..=1.0).text("Strength"));
                                     }
                                     if fx.warp.kind.has_center() {
@@ -4515,6 +4775,9 @@ impl Studio {
                             if !ov.follows_face() {
                                 self.grab = (u - ov.pos[0], v - ov.pos[1]);
                                 self.drag_mode = Some(DragMode::Move);
+                            } else if ov.pose.is_some() {
+                                self.grab = (u, v);
+                                self.drag_mode = Some(DragMode::FaceNudge);
                             }
                         } else if fx.warp.is_active() && fx.warp.kind.has_center() && !fx.warp_follow_face {
                             self.drag_mode = Some(DragMode::WarpCenter);
@@ -4530,6 +4793,18 @@ impl Studio {
                     if mode == DragMode::WarpCenter {
                         fx.warp.cx = u.clamp(0.0, 1.0);
                         fx.warp.cy = v.clamp(0.0, 1.0);
+                    } else if mode == DragMode::FaceNudge {
+                        if let Some(ov) = self.selected.and_then(|i| fx.overlays.get_mut(i)) {
+                            if let Some([_, _, unit, angle]) = ov.pose.filter(|p| p[2] > 1.0) {
+                                // Pointer movement in picture pixels → face units (undo the
+                                // head tilt), then from the grab point onwards.
+                                let (dx, dy) = ((u - self.grab.0) * fw, (v - self.grab.1) * fh);
+                                let (sn, cs) = angle.sin_cos();
+                                let (fx_, fy_) = ((dx * cs + dy * sn) / unit, (-dx * sn + dy * cs) / unit);
+                                ov.nudge = [(ov.nudge[0] + fx_).clamp(-3.0, 3.0), (ov.nudge[1] + fy_).clamp(-3.0, 3.0)];
+                                self.grab = (u, v);
+                            }
+                        }
                     } else if let Some(ov) = self.selected.and_then(|i| fx.overlays.get_mut(i)) {
                         let c = ov.center();
                         match mode {
@@ -4553,7 +4828,7 @@ impl Studio {
                                 }
                                 ov.angle = (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                             }
-                            DragMode::WarpCenter => {}
+                            DragMode::WarpCenter | DragMode::FaceNudge => {}
                         }
                     }
                 }
@@ -4772,6 +5047,7 @@ impl Studio {
         self.show_cat_dialog(ctx);
         self.show_about(ctx);
         self.show_update(ctx);
+        self.show_camctl(ctx);
         if add_backgrounds {
             if let Some(picked) = rfd::FileDialog::new()
                 .set_title("Add backgrounds (pictures or videos)")

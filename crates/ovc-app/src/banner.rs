@@ -673,11 +673,14 @@ pub struct Live {
     shown: Instant,
     leaving: Option<Instant>,
     layers: Option<(u32, u32, Layers)>,
+    /// Fraction of the width the app showing MarkCam trims off each side (a 4:3 app gets
+    /// the 16:9 picture with its sides trimmed): the banner stays clear of it.
+    pub inset_x: f32,
 }
 
 impl Live {
     pub fn new(def: BannerDef, icon: Option<(Vec<u8>, u32, u32)>) -> Self {
-        Live { def, icon, shown: Instant::now(), leaving: None, layers: None }
+        Live { def, icon, shown: Instant::now(), leaving: None, layers: None, inset_x: 0.0 }
     }
 
     /// New text / look while shown: redrawn on the next frame, without a new slide-in.
@@ -714,7 +717,7 @@ impl Live {
         if out >= 1.0 {
             return false;
         }
-        let margin_x = (w as f32 * 0.035) as i32;
+        let margin_x = (w as f32 * (0.035 + self.inset_x.clamp(0.0, 0.2))) as i32;
         let base_y = h as i32 - l.h as i32 - (h as f32 * 0.04) as i32;
         let base_x = match self.def.place {
             Place::Left => margin_x,
