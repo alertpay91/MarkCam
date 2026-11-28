@@ -26,6 +26,7 @@ fn open_folder(dir: &Path) {
 }
 mod banner;
 mod camctl;
+mod crashlog;
 mod boost;
 mod maker;
 mod ipcam;
@@ -1776,6 +1777,9 @@ struct Studio {
     ip_cameras: Vec<String>,
     /// Effects tab: a whole-picture effects page open (weather, looks…).
     fx_page: Option<FxPage>,
+    /// Adjust tab, camera settings: the camera last opened (key; `None` = none) and when.
+    camctl_tried: Option<String>,
+    camctl_opened: std::time::Instant,
     /// Adjust tab, camera settings: the camera it shows: (key, device, its settings).
     camctl_dev: Option<(String, camctl::Device, Vec<camctl::Info>)>,
     /// Remembered camera settings per camera (`camctl::key`), set again when it starts.
@@ -1915,6 +1919,8 @@ impl Studio {
             pending_ipcam: None,
             ip_cameras: Vec::new(),
             fx_page: None,
+            camctl_tried: None,
+            camctl_opened: std::time::Instant::now(),
             camctl_dev: None,
             camera_controls: Default::default(),
             camctl_streaming: false,
@@ -2661,8 +2667,11 @@ impl Studio {
             _ => None,
         };
         let key = cam.as_ref().map(|(n, k)| camctl::key(n, *k));
-        // (Re)open when the camera changed.
-        if self.camctl_dev.as_ref().map(|d| &d.0) != key.as_ref() {
+        // (Re)open when the camera changed — once: a camera without settings isn't asked again
+        // every frame.
+        if self.camctl_tried != key {
+            self.camctl_tried = key.clone();
+            self.camctl_opened = std::time::Instant::now();
             self.camctl_dev = cam.as_ref().and_then(|(name, nth)| {
                 let d = camctl::Device::open(name, *nth)?;
                 let infos = d.all();
@@ -2670,15 +2679,25 @@ impl Studio {
             });
         }
         let Some((name, _)) = &cam else { return };
-        // Re-read once a second (auto values move; remembered settings land just after the
-        // camera starts), not while a slider is held.
-        if self.camctl_read.elapsed() >= std::time::Duration::from_secs(1) && !ctx.input(|i| i.pointer.any_down()) {
+        // Re-read sparingly (the camera is streaming at the same time): everything for the
+        // first seconds (remembered settings land just after the camera starts), then only the
+        // settings on Auto, whose values move. Not while a slider is held.
+        if self.camctl_read.elapsed() >= std::time::Duration::from_secs(2) && !ctx.input(|i| i.pointer.any_down()) {
             self.camctl_read = std::time::Instant::now();
+            let fresh = self.camctl_opened.elapsed() < std::time::Duration::from_secs(5);
             if let Some((_, d, infos)) = &mut self.camctl_dev {
-                *infos = d.all();
+                if fresh {
+                    *infos = d.all();
+                } else {
+                    for i in infos.iter_mut().filter(|i| i.auto) {
+                        if let Some(now) = d.query(i.ctl) {
+                            *i = now;
+                        }
+                    }
+                }
             }
         }
-        ctx.request_repaint_after(std::time::Duration::from_millis(1000));
+        ctx.request_repaint_after(std::time::Duration::from_secs(2));
         let mut factory = false;
         let mut changed: Vec<(camctl::Ctl, i32, bool)> = Vec::new();
         theme::section(ui, "Camera");
@@ -5118,9 +5137,6 @@ impl Studio {
         self.show_cat_dialog(ctx);
         self.show_about(ctx);
         self.show_update(ctx);
-        if self.tab != Tab::Adjust {
-            self.camctl_dev = None;
-        }
         if add_backgrounds {
             if let Some(picked) = rfd::FileDialog::new()
                 .set_title("Add backgrounds (pictures or videos)")
@@ -5925,6 +5941,7 @@ fn preview_image_unflipped(rgba: &[u8], w: u32, h: u32, shown: (f32, f32)) -> eg
 
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt().with_max_level(tracing::Level::WARN).init();
+    crashlog::install();
     // Linux: the data folder the code finds through %APPDATA% (~/.config/MarkCam).
     #[cfg(not(windows))]
     if std::env::var_os("APPDATA").is_none() {
