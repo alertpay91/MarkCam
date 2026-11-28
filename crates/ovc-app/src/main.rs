@@ -1006,6 +1006,145 @@ enum CatDialog {
     Rename { old: String, name: String },
 }
 
+/// Whole-picture effects, opened as pages inside the Effects tab.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FxPage {
+    Weather,
+    Animated,
+    Distortion,
+    Look,
+    Filter,
+}
+
+impl FxPage {
+    fn title(self) -> &'static str {
+        match self {
+            FxPage::Weather => "Weather",
+            FxPage::Animated => "Animated",
+            FxPage::Distortion => "Distortions",
+            FxPage::Look => "Looks",
+            FxPage::Filter => "Color filters",
+        }
+    }
+}
+
+/// How many whole-picture effects are on (weather/animations, distortion, look, filter,
+/// vignette, blur).
+fn picture_fx_count(fx: &Fx) -> usize {
+    fx.anims.len()
+        + (fx.warp.kind != WarpKind::None) as usize
+        + (fx.look != Look::None) as usize
+        + (fx.filter != Filter::None) as usize
+        + (fx.vignette_amount > 0.0) as usize
+        + fx.blur_on as usize
+}
+
+fn picture_fx_off(fx: &mut Fx) {
+    fx.anims.clear();
+    fx.warp.kind = WarpKind::None;
+    fx.look = Look::None;
+    fx.filter = Filter::None;
+    fx.vignette_amount = 0.0;
+    fx.blur_on = false;
+}
+
+/// One whole-picture effects page (Effects tab).
+fn picture_fx_ui(ui: &mut egui::Ui, fx: &mut Fx, page: FxPage, have_face_models: bool) {
+    match page {
+        FxPage::Weather | FxPage::Animated => {
+            let weather = page == FxPage::Weather;
+            theme::card(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for k in AnimKind::ALL.into_iter().filter(|k| k.is_weather() == weather) {
+                        let on = fx.anims.iter().any(|a| a.kind == k);
+                        if ui.selectable_label(on, k.name()).on_hover_text("Click to turn on / off (several can run together)").clicked() {
+                            if on {
+                                fx.anims.retain(|a| a.kind != k);
+                            } else {
+                                fx.anims.push(ovc_effects::anim::Anim::new(k));
+                            }
+                        }
+                    }
+                });
+                if !fx.anims.is_empty() {
+                    ui.add_space(4.0);
+                    ui.add(egui::Slider::new(&mut fx.anim_amount, 0.0..=1.0).text("Intensity"));
+                }
+            });
+            ui.label(egui::RichText::new("Several can run together, weather and animations too.").small().color(theme::text_dim()));
+        }
+        FxPage::Distortion => {
+            theme::card(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for k in WarpKind::ALL {
+                        if ui.selectable_label(fx.warp.kind == k, k.name()).clicked() {
+                            fx.warp.kind = k;
+                        }
+                    }
+                });
+                if fx.warp.kind != WarpKind::None {
+                    ui.add_space(4.0);
+                    if !fx.warp.kind.fixed() {
+                        ui.add(egui::Slider::new(&mut fx.warp.strength, 0.0..=1.0).text("Strength"));
+                    }
+                    if fx.warp.kind.has_center() {
+                        ui.add(egui::Slider::new(&mut fx.warp.radius, 0.08..=0.8).text("Size"));
+                        if have_face_models {
+                            ui.checkbox(&mut fx.warp_follow_face, "Follow my face");
+                        } else {
+                            fx.warp_follow_face = false;
+                            ui.label(egui::RichText::new("Download the face models (Setup) to make it follow your face.").small().color(theme::text_dim()));
+                        }
+                        if !fx.warp_follow_face {
+                            ui.label(egui::RichText::new("Drag on the preview to move the center.").small().color(theme::text_dim()));
+                        }
+                    }
+                }
+            });
+        }
+        FxPage::Look => {
+            theme::card(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for l in Look::ALL {
+                        if ui.selectable_label(fx.look == l, l.name()).clicked() {
+                            fx.look = l;
+                        }
+                    }
+                });
+                if fx.look != Look::None {
+                    ui.add(egui::Slider::new(&mut fx.look_amount, 0.0..=1.0).text("Intensity"));
+                }
+            });
+        }
+        FxPage::Filter => {
+            theme::card(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for f in Filter::ALL {
+                        if ui.selectable_label(fx.filter == f, f.name()).clicked() {
+                            fx.filter = f;
+                        }
+                    }
+                });
+                if fx.filter != Filter::None {
+                    ui.add(egui::Slider::new(&mut fx.filter_amount, 0.0..=1.0).text("Intensity"));
+                }
+                let mut vig = fx.vignette_amount > 0.0;
+                if ui.checkbox(&mut vig, "Vignette (dark corners)").changed() {
+                    fx.vignette_amount = if vig { 0.5 } else { 0.0 };
+                }
+                if vig {
+                    ui.add(egui::Slider::new(&mut fx.vignette_amount, 0.05..=1.0).text("Amount"));
+                }
+                ui.checkbox(&mut fx.blur_on, "Blur the whole picture")
+                    .on_hover_text("You and the room, e.g. for privacy while you step away. Background → Blur blurs only the room.");
+                if fx.blur_on {
+                    ui.add(egui::Slider::new(&mut fx.blur.params.radius, 0.0..=16.0).text("Strength"));
+                }
+            });
+        }
+    }
+}
+
 /// Right-panel tabs.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -1635,9 +1774,9 @@ struct Studio {
     pending_ipcam: Option<String>,
     /// IP cameras / phones used before (full stream addresses), newest first.
     ip_cameras: Vec<String>,
-    /// Camera settings window (the webcam's own hardware settings).
-    camctl_open: bool,
-    /// The camera it shows: (key, device, its settings).
+    /// Effects tab: a whole-picture effects page open (weather, looks…).
+    fx_page: Option<FxPage>,
+    /// Adjust tab, camera settings: the camera it shows: (key, device, its settings).
     camctl_dev: Option<(String, camctl::Device, Vec<camctl::Info>)>,
     /// Remembered camera settings per camera (`camctl::key`), set again when it starts.
     camera_controls: std::collections::BTreeMap<String, Vec<camctl::Saved>>,
@@ -1775,7 +1914,7 @@ impl Studio {
             ipcam_dialog: None,
             pending_ipcam: None,
             ip_cameras: Vec::new(),
-            camctl_open: std::env::var_os("OVC_CAMCTL").is_some(),
+            fx_page: None,
             camctl_dev: None,
             camera_controls: Default::default(),
             camctl_streaming: false,
@@ -1834,6 +1973,15 @@ impl Studio {
             last_processed: 0,
         };
         s.apply_settings(&cfg);
+        if std::env::var_os("OVC_CAMCTL").is_some() {
+            s.tab = Tab::Adjust;
+        }
+        // Testing aid: OVC_FX_PAGE=weather|animated|distortion|look|filter opens that page.
+        s.fx_page = std::env::var("OVC_FX_PAGE").ok().and_then(|p| {
+            [FxPage::Weather, FxPage::Animated, FxPage::Distortion, FxPage::Look, FxPage::Filter]
+                .into_iter()
+                .find(|f| format!("{f:?}").eq_ignore_ascii_case(&p))
+        });
         // A virtual-cable install may have made itself Windows' default speakers /
         // microphone (then nothing is heard): put the real devices back.
         let fixed = audio::fix_defaults();
@@ -2506,12 +2654,8 @@ impl Studio {
         }
     }
 
-    /// "Camera settings": the webcam's own settings, changed live and remembered.
-    fn show_camctl(&mut self, ctx: &egui::Context) {
-        if !self.camctl_open {
-            self.camctl_dev = None;
-            return;
-        }
+    /// Adjust tab: the webcam's own settings, changed live and remembered.
+    fn camctl_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let cam = match self.current {
             Spec::Camera { idx, .. } => camctl::nth_of(&self.cameras, idx),
             _ => None,
@@ -2525,6 +2669,7 @@ impl Studio {
                 Some((camctl::key(name, *nth), d, infos))
             });
         }
+        let Some((name, _)) = &cam else { return };
         // Re-read once a second (auto values move; remembered settings land just after the
         // camera starts), not while a slider is held.
         if self.camctl_read.elapsed() >= std::time::Duration::from_secs(1) && !ctx.input(|i| i.pointer.any_down()) {
@@ -2534,112 +2679,92 @@ impl Studio {
             }
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(1000));
-        let mut open = true;
         let mut factory = false;
         let mut changed: Vec<(camctl::Ctl, i32, bool)> = Vec::new();
-        egui::Window::new("Camera settings")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(400.0)
-            .default_pos([16.0, 64.0])
-            .show(ctx, |ui| {
-                ui.spacing_mut().slider_width = 270.0;
-                let Some((name, _)) = &cam else {
-                    ui.label("Camera settings are for a webcam: pick your camera in the menu at the top left.");
-                    return;
-                };
+        theme::section(ui, "Camera");
+        theme::card(ui, |ui| {
+            let Some((_, _, infos)) = &mut self.camctl_dev else {
                 ui.label(egui::RichText::new(name).strong());
-                let Some((_, _, infos)) = &mut self.camctl_dev else {
-                    ui.label("This camera doesn't offer settings MarkCam can change.");
-                    return;
-                };
-                ui.label(
-                    egui::RichText::new(
-                        "These change the camera itself (like the maker's own app), not a filter. MarkCam remembers them \
-                         for this camera and sets them again every time it starts.",
-                    )
-                    .small()
-                    .color(theme::text_dim()),
-                );
-                ui.add_space(6.0);
-                let row = |ui: &mut egui::Ui, i: &mut camctl::Info, changed: &mut Vec<(camctl::Ctl, i32, bool)>| {
-                    use camctl::Ctl;
-                    let hint = i.ctl.hint();
-                    ui.horizontal(|ui| {
-                        let l = ui.label(i.ctl.label());
-                        if !hint.is_empty() {
-                            l.on_hover_text(hint);
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if i.ctl == Ctl::PowerLine {
-                                for (v, t) in [(2, "60 Hz"), (1, "50 Hz"), (0, "Off")] {
-                                    if ui.selectable_label(i.value == v, t).clicked() && i.value != v {
-                                        i.value = v;
-                                        changed.push((i.ctl, v, false));
-                                    }
-                                }
-                            } else if i.is_switch() {
-                                let mut on = i.value != 0;
-                                if ui.checkbox(&mut on, "").changed() {
-                                    i.value = on as i32;
-                                    changed.push((i.ctl, i.value, false));
-                                }
-                            } else if i.can_auto && ui.checkbox(&mut i.auto, "Auto").changed() {
-                                changed.push((i.ctl, i.value, i.auto));
-                            }
-                        });
-                    });
-                    if i.ctl == Ctl::PowerLine && i.value == 2 {
-                        ui.label(egui::RichText::new("Serbia and most of Europe use 50 Hz: pick 50 Hz if lights flicker or stripes roll.").small().color(theme::warn()));
-                    }
-                    if i.ctl != Ctl::PowerLine && !i.is_switch() {
-                        let mut v = i.value;
-                        let slider = egui::Slider::new(&mut v, i.min..=i.max).step_by(i.step as f64);
-                        let slider = match i.ctl {
-                            Ctl::WhiteBalance => slider.suffix(" K"),
-                            Ctl::Zoom => slider.custom_formatter(|v, _| format!("{:.1}×", v / 100.0)),
-                            Ctl::Exposure => slider.custom_formatter(|v, _| {
-                                if v < 0.0 { format!("1/{} s", 2f64.powf(-v).round()) } else { format!("{} s", 2f64.powf(v).round()) }
-                            }),
-                            _ => slider,
-                        };
-                        let resp = ui.add_enabled(!i.auto, slider);
-                        let resp = if hint.is_empty() { resp } else { resp.on_hover_text(hint) };
-                        if resp.changed() {
-                            i.value = v;
-                            changed.push((i.ctl, v, false));
-                        }
-                    }
-                    ui.add_space(2.0);
-                };
-                egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() - 220.0).show(ui, |ui| {
-                    for i in infos.iter_mut().filter(|i| !i.ctl.advanced()) {
-                        row(ui, i, &mut changed);
-                    }
-                    if infos.iter().any(|i| i.ctl.advanced()) {
-                        egui::CollapsingHeader::new("More").show(ui, |ui| {
-                            for i in infos.iter_mut().filter(|i| i.ctl.advanced()) {
-                                row(ui, i, &mut changed);
-                            }
-                        });
-                    }
-                });
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Factory settings").on_hover_text("Back to the camera's own defaults (auto where it can) and forget what was set").clicked() {
+                ui.label(egui::RichText::new("This camera doesn't offer settings MarkCam can change.").small().color(theme::text_dim()));
+                return;
+            };
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(name).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Factory settings").on_hover_text("Back to the camera's own defaults (auto where it can) and forget what was set").clicked() {
                         factory = true;
                     }
+                });
+            });
+            ui.label(
+                egui::RichText::new("These change the camera itself, not a filter. MarkCam remembers them for this camera and sets them again every time it starts.")
+                    .small()
+                    .color(theme::text_dim()),
+            );
+            ui.add_space(4.0);
+            ui.spacing_mut().slider_width = (ui.available_width() - 80.0).max(120.0);
+            let row = |ui: &mut egui::Ui, i: &mut camctl::Info, changed: &mut Vec<(camctl::Ctl, i32, bool)>| {
+                use camctl::Ctl;
+                let hint = i.ctl.hint();
+                ui.horizontal(|ui| {
+                    let l = ui.label(i.ctl.label());
+                    if !hint.is_empty() {
+                        l.on_hover_text(hint);
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Button::new(egui::RichText::new("Done").color(egui::Color32::WHITE)).fill(theme::accent())).clicked() {
-                            self.camctl_open = false;
+                        if i.ctl == Ctl::PowerLine {
+                            for (v, t) in [(2, "60 Hz"), (1, "50 Hz"), (0, "Off")] {
+                                if ui.selectable_label(i.value == v, t).clicked() && i.value != v {
+                                    i.value = v;
+                                    changed.push((i.ctl, v, false));
+                                }
+                            }
+                        } else if i.is_switch() {
+                            let mut on = i.value != 0;
+                            if ui.checkbox(&mut on, "").changed() {
+                                i.value = on as i32;
+                                changed.push((i.ctl, i.value, false));
+                            }
+                        } else if i.can_auto && ui.checkbox(&mut i.auto, "Auto").changed() {
+                            changed.push((i.ctl, i.value, i.auto));
                         }
                     });
                 });
-            });
-        if !open {
-            self.camctl_open = false;
-        }
+                if i.ctl == Ctl::PowerLine && i.value == 2 {
+                    ui.label(egui::RichText::new("Serbia and most of Europe use 50 Hz: pick 50 Hz if lights flicker or stripes roll.").small().color(theme::warn()));
+                }
+                if i.ctl != Ctl::PowerLine && !i.is_switch() {
+                    let mut v = i.value;
+                    let slider = egui::Slider::new(&mut v, i.min..=i.max).step_by(i.step as f64);
+                    let slider = match i.ctl {
+                        Ctl::WhiteBalance => slider.suffix(" K"),
+                        Ctl::Zoom => slider.custom_formatter(|v, _| format!("{:.1}×", v / 100.0)),
+                        Ctl::Exposure => slider.custom_formatter(|v, _| {
+                            if v < 0.0 { format!("1/{} s", 2f64.powf(-v).round()) } else { format!("{} s", 2f64.powf(v).round()) }
+                        }),
+                        _ => slider,
+                    };
+                    let resp = ui.add_enabled(!i.auto, slider);
+                    let resp = if hint.is_empty() { resp } else { resp.on_hover_text(hint) };
+                    if resp.changed() {
+                        i.value = v;
+                        changed.push((i.ctl, v, false));
+                    }
+                }
+                ui.add_space(2.0);
+            };
+            for i in infos.iter_mut().filter(|i| !i.ctl.advanced()) {
+                row(ui, i, &mut changed);
+            }
+            if infos.iter().any(|i| i.ctl.advanced()) {
+                egui::CollapsingHeader::new("More camera settings").show(ui, |ui| {
+                    for i in infos.iter_mut().filter(|i| i.ctl.advanced()) {
+                        row(ui, i, &mut changed);
+                    }
+                });
+            }
+        });
+        ui.add_space(6.0);
         let Some((key, dev, infos)) = &mut self.camctl_dev else { return };
         if factory {
             dev.factory();
@@ -3019,11 +3144,11 @@ impl Studio {
                     }
                     if is_cam
                         && ui
-                            .add(egui::Button::new(if win_w < 1400.0 { "⚙" } else { "⚙ Camera" }).selected(self.camctl_open))
+                            .add(egui::Button::new(if win_w < 1400.0 { "⚙" } else { "⚙ Camera" }).selected(self.tab == Tab::Adjust))
                             .on_hover_text("Camera settings: brightness, focus, white balance, exposure, zoom, anti-flicker — in the camera itself, remembered for next time")
                             .clicked()
                     {
-                        self.camctl_open = !self.camctl_open;
+                        self.tab = Tab::Adjust;
                     }
                     if is_cam && tight {
                         ui.menu_button(format!("{}p · {}", self.sel_res.1, self.sel_fps), |ui| {
@@ -3371,6 +3496,7 @@ impl Studio {
                                 );
                                 if resp.changed() && !self.query.is_empty() {
                                     self.category = None;
+                                    self.fx_page = None;
                                 }
                                 // Esc: clear the search (like "× Clear"); without one, back from a
                                 // category to all effects. The search box drops focus on Esc itself.
@@ -3380,6 +3506,7 @@ impl Studio {
                                         self.query.clear();
                                     } else {
                                         self.category = None;
+                                        self.fx_page = None;
                                     }
                                 }
                             });
@@ -3393,6 +3520,31 @@ impl Studio {
                                 self.category.clone().map(|c| (c.clone(), self.lib.in_category(&c)))
                             };
 
+                            if let Some(page) = self.fx_page.filter(|_| query.is_empty()) {
+                                ui.horizontal(|ui| {
+                                    if ui.small_button("‹ All").clicked() {
+                                        self.fx_page = None;
+                                    }
+                                    ui.label(egui::RichText::new(page.title()).strong());
+                                    let on = picture_fx_count(fx);
+                                    if on > 0 {
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if ui
+                                                .small_button(format!("Turn all off ({on})"))
+                                                .on_hover_text("Weather, animations, distortion, look, filter, vignette and blur off (placed effects and the background stay)")
+                                                .clicked()
+                                            {
+                                                picture_fx_off(fx);
+                                            }
+                                        });
+                                    }
+                                });
+                                ui.add_space(4.0);
+                                egui::ScrollArea::vertical().id_salt("fx-page").auto_shrink([false, false]).show(ui, |ui| {
+                                    picture_fx_ui(ui, fx, page, have_face_models);
+                                });
+                                return;
+                            }
                             match shown {
                                 Some((title, items)) => {
                                     ui.horizontal(|ui| {
@@ -3520,19 +3672,19 @@ impl Studio {
                                         ui.scope(|ui| {
                                             ui.spacing_mut().item_spacing.y = 0.0;
                                             if theme::list_row(ui, "Weather (Rain, Snow, Storm, Sun…)", AnimKind::ALL.iter().filter(|k| k.is_weather()).count()).clicked() {
-                                                self.tab = Tab::Adjust;
+                                                self.fx_page = Some(FxPage::Weather);
                                             }
                                             if theme::list_row(ui, "Animated (Fire, Matrix, Stars…)", AnimKind::ALL.iter().filter(|k| !k.is_weather()).count()).clicked() {
-                                                self.tab = Tab::Adjust;
+                                                self.fx_page = Some(FxPage::Animated);
                                             }
                                             if theme::list_row(ui, "Distortions", WarpKind::ALL.len() - 1).clicked() {
-                                                self.tab = Tab::Adjust;
+                                                self.fx_page = Some(FxPage::Distortion);
                                             }
                                             if theme::list_row(ui, "Looks (Neon, Electricity, Comic…)", Look::ALL.len() - 1).clicked() {
-                                                self.tab = Tab::Adjust;
+                                                self.fx_page = Some(FxPage::Look);
                                             }
                                             if theme::list_row(ui, "Color filters", Filter::ALL.len() - 1).clicked() {
-                                                self.tab = Tab::Adjust;
+                                                self.fx_page = Some(FxPage::Filter);
                                             }
                                             let mine = cats.iter().find(|(n, _)| n == library::MY_EFFECTS).map_or(0, |c| c.1);
                                             if theme::list_row(ui, library::MY_EFFECTS, mine)
@@ -3931,42 +4083,9 @@ impl Studio {
 
                     Tab::Adjust => {
                         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                            // What is on now, and one click to a clean picture.
-                            let active = fx.anims.len()
-                                + (fx.warp.kind != WarpKind::None) as usize
-                                + (fx.look != Look::None) as usize
-                                + (fx.filter != Filter::None) as usize
-                                + (fx.vignette_amount > 0.0) as usize
-                                + fx.blur_on as usize
-                                + (fx.cg_on && !fx.cg.is_identity()) as usize;
-                            ui.horizontal(|ui| {
-                                if matches!(self.current, Spec::Camera { .. })
-                                    && ui
-                                        .button("⚙ Camera settings…")
-                                        .on_hover_text("The webcam's own brightness, focus, white balance, exposure, zoom and anti-flicker — remembered for next time")
-                                        .clicked()
-                                {
-                                    self.camctl_open = true;
-                                }
-                                if active > 0 {
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui
-                                            .button(format!("Turn all off ({active})"))
-                                            .on_hover_text("Weather, animations, distortion, look, filter, vignette, blur and color changes off (placed effects and the background stay)")
-                                            .clicked()
-                                        {
-                                            fx.anims.clear();
-                                            fx.warp.kind = WarpKind::None;
-                                            fx.look = Look::None;
-                                            fx.filter = Filter::None;
-                                            fx.vignette_amount = 0.0;
-                                            fx.blur_on = false;
-                                            fx.cg_on = false;
-                                        }
-                                    });
-                                }
-                            });
-                            ui.add_space(6.0);
+                            // The webcam's own settings (Windows), then MarkCam's corrections.
+                            self.camctl_ui(ui, ctx);
+                            let cam_settings = self.camctl_dev.is_some();
                             theme::card(ui, |ui| {
                                 let mut on = fx.boost_on;
                                 if ui
@@ -3980,123 +4099,48 @@ impl Studio {
                                 ui.label(egui::RichText::new("Makes a weak or laptop webcam look better: light and color are corrected automatically and the grain is calmed.").small().color(theme::text_dim()));
                             });
                             ui.add_space(6.0);
-                            for (title, weather) in [("Weather", true), ("Animated", false)] {
-                                theme::section(ui, title);
+                            // Color in MarkCam: for videos, the screen, phones and cameras without
+                            // their own settings. With a webcam that has them, folded away.
+                            let color = |ui: &mut egui::Ui, fx: &mut Fx| {
                                 theme::card(ui, |ui| {
-                                    ui.horizontal_wrapped(|ui| {
-                                        for k in AnimKind::ALL.into_iter().filter(|k| k.is_weather() == weather) {
-                                            let on = fx.anims.iter().any(|a| a.kind == k);
-                                            if ui.selectable_label(on, k.name()).on_hover_text("Click to turn on / off (several can run together)").clicked() {
-                                                if on {
-                                                    fx.anims.retain(|a| a.kind != k);
-                                                } else {
-                                                    fx.anims.push(ovc_effects::anim::Anim::new(k));
-                                                }
+                                    ui.horizontal(|ui| {
+                                        ui.checkbox(&mut fx.cg_on, "Color adjustments");
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if ui.small_button("Reset").clicked() {
+                                                fx.cg = ColorGrade::default();
                                             }
-                                        }
+                                        });
+                                    });
+                                    ui.add_enabled_ui(fx.cg_on, |ui| {
+                                        ui.add(egui::Slider::new(&mut fx.cg.params.brightness, -0.5..=0.5).text("Brightness"));
+                                        ui.add(egui::Slider::new(&mut fx.cg.params.contrast, 0.0..=2.0).text("Contrast"));
+                                        ui.add(egui::Slider::new(&mut fx.cg.params.saturation, 0.0..=2.0).text("Saturation"));
+                                        ui.add(egui::Slider::new(&mut fx.cg.params.temperature, -1.0..=1.0).text("Warmth"));
                                     });
                                 });
-                                ui.add_space(6.0);
-                            }
-                            if !fx.anims.is_empty() {
-                                theme::card(ui, |ui| {
-                                    ui.add(egui::Slider::new(&mut fx.anim_amount, 0.0..=1.0).text("Intensity"));
-                                });
-                                ui.add_space(6.0);
-                            }
-                            theme::section(ui, "Distortion");
-                            theme::card(ui, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    for k in WarpKind::ALL {
-                                        if ui.selectable_label(fx.warp.kind == k, k.name()).clicked() {
-                                            fx.warp.kind = k;
-                                        }
-                                    }
-                                });
-                                if fx.warp.kind != WarpKind::None {
-                                    ui.add_space(4.0);
-                                    if !fx.warp.kind.fixed() {
-                                        ui.add(egui::Slider::new(&mut fx.warp.strength, 0.0..=1.0).text("Strength"));
-                                    }
-                                    if fx.warp.kind.has_center() {
-                                        ui.add(egui::Slider::new(&mut fx.warp.radius, 0.08..=0.8).text("Size"));
-                                        if have_face_models {
-                                            ui.checkbox(&mut fx.warp_follow_face, "Follow my face");
-                                        } else {
-                                            fx.warp_follow_face = false;
-                                            ui.label(
-                                                egui::RichText::new("Download the face models (Setup) to make it follow your face.")
-                                                    .small()
-                                                    .color(theme::text_dim()),
-                                            );
-                                        }
-                                        if !fx.warp_follow_face {
-                                            ui.label(
-                                                egui::RichText::new("Drag on the preview to move the center.")
-                                                    .small()
-                                                    .color(theme::text_dim()),
-                                            );
-                                        }
-                                    }
-                                }
-                            });
-                            ui.add_space(6.0);
-                            theme::section(ui, "Look");
-                            theme::card(ui, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    for l in Look::ALL {
-                                        if ui.selectable_label(fx.look == l, l.name()).clicked() {
-                                            fx.look = l;
-                                        }
-                                    }
-                                });
-                                if fx.look != Look::None {
-                                    ui.add(egui::Slider::new(&mut fx.look_amount, 0.0..=1.0).text("Intensity"));
-                                }
-                            });
-                            ui.add_space(6.0);
-                            theme::section(ui, "Filter");
-                            theme::card(ui, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    for f in Filter::ALL {
-                                        if ui.selectable_label(fx.filter == f, f.name()).clicked() {
-                                            fx.filter = f;
-                                        }
-                                    }
-                                });
-                                if fx.filter != Filter::None {
-                                    ui.add(egui::Slider::new(&mut fx.filter_amount, 0.0..=1.0).text("Intensity"));
-                                }
-                                let mut vig = fx.vignette_amount > 0.0;
-                                if ui.checkbox(&mut vig, "Vignette (dark corners)").changed() {
-                                    fx.vignette_amount = if vig { 0.5 } else { 0.0 };
-                                }
-                                if vig {
-                                    ui.add(egui::Slider::new(&mut fx.vignette_amount, 0.05..=1.0).text("Amount"));
-                                }
-                                ui.checkbox(&mut fx.blur_on, "Blur the whole picture")
-                                    .on_hover_text("You and the room, e.g. for privacy while you step away. Background → Blur blurs only the room.");
-                                if fx.blur_on {
-                                    ui.add(egui::Slider::new(&mut fx.blur.params.radius, 0.0..=16.0).text("Strength"));
-                                }
-                            });
-                            ui.add_space(6.0);
-                            theme::section(ui, "Color");
-                            theme::card(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.checkbox(&mut fx.cg_on, "Color adjustments");
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.small_button("Reset").clicked() {
-                                            fx.cg = ColorGrade::default();
-                                        }
+                            };
+                            if cam_settings {
+                                egui::CollapsingHeader::new("Color in MarkCam")
+                                    .default_open(fx.cg_on && !fx.cg.is_identity())
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            egui::RichText::new("Usually not needed: the camera settings above change the picture at the source, which looks better.")
+                                                .small()
+                                                .color(theme::text_dim()),
+                                        );
+                                        color(ui, fx);
                                     });
-                                });
-                                ui.add_enabled_ui(fx.cg_on, |ui| {
-                                    ui.add(egui::Slider::new(&mut fx.cg.params.brightness, -0.5..=0.5).text("Brightness"));
-                                    ui.add(egui::Slider::new(&mut fx.cg.params.contrast, 0.0..=2.0).text("Contrast"));
-                                    ui.add(egui::Slider::new(&mut fx.cg.params.saturation, 0.0..=2.0).text("Saturation"));
-                                    ui.add(egui::Slider::new(&mut fx.cg.params.temperature, -1.0..=1.0).text("Warmth"));
-                                });
+                            } else {
+                                theme::section(ui, "Color");
+                                color(ui, fx);
+                            }
+                            ui.add_space(10.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(egui::RichText::new("Weather, animations, distortions, looks and filters are in").small().color(theme::text_dim()));
+                                if ui.small_button("Effects").clicked() {
+                                    self.tab = Tab::Effects;
+                                    self.category = None;
+                                }
                             });
                         });
                     }
@@ -5074,7 +5118,9 @@ impl Studio {
         self.show_cat_dialog(ctx);
         self.show_about(ctx);
         self.show_update(ctx);
-        self.show_camctl(ctx);
+        if self.tab != Tab::Adjust {
+            self.camctl_dev = None;
+        }
         if add_backgrounds {
             if let Some(picked) = rfd::FileDialog::new()
                 .set_title("Add backgrounds (pictures or videos)")
