@@ -1656,6 +1656,8 @@ struct Studio {
     last_download: Option<PathBuf>,
     /// Folder picked for downloads (`None` = Videos\MarkCam).
     download_dir: Option<PathBuf>,
+    /// Browser for YouTube's sign-in (`None` = never), see [`link::set_youtube_login`].
+    youtube_login: Option<String>,
 
     // Performance options (Setup tab).
     /// Preview fps while MarkCam is behind another window (30 / 15 / 5 / 0).
@@ -1736,6 +1738,8 @@ struct Studio {
 
 impl Studio {
     fn new(ctx: egui::Context) -> anyhow::Result<Self> {
+        #[cfg(target_os = "linux")]
+        quit_on_signal(ctx.clone());
         theme::apply(&ctx);
         let cfg = settings::load();
         let fx = Arc::new(Mutex::new(Fx::new(GpuContext::new()?)));
@@ -1783,6 +1787,7 @@ impl Studio {
             video_dl: None,
             last_download: None,
             download_dir: None,
+            youtube_login: None,
             bg_preview_fps: 30,
             theme_id: "midnight".into(),
             theme_shown: "midnight".into(),
@@ -1972,6 +1977,8 @@ impl Studio {
         fx.vbg.key_ai = c.key_ai;
         self.download_dir = c.download_dir.clone();
         link::set_downloads_dir(self.download_dir.clone());
+        self.youtube_login = c.youtube_login.clone();
+        link::set_youtube_login(self.youtube_login.clone());
         fx.overlays = c.layers.iter().filter_map(overlay_from_saved).collect();
 
         let cam = c
@@ -2437,6 +2444,7 @@ impl Studio {
             theme: self.theme_id.clone(),
             idle_camera: fx.idle_camera,
             download_dir: self.download_dir.clone(),
+            youtube_login: self.youtube_login.clone(),
             background: fx.vbg.choice.id(),
             background_blur: fx.vbg.blur,
             background_quality: fx.vbg.quality,
@@ -4257,6 +4265,25 @@ impl Studio {
                                         link::set_downloads_dir(None);
                                     }
                                 });
+                                ui.add_space(6.0);
+                                let mut login = self.youtube_login.is_some();
+                                if ui.checkbox(&mut login, "Full YouTube quality: use my YouTube sign-in from Firefox").changed() {
+                                    self.youtube_login = login.then(|| "firefox".to_string());
+                                    link::set_youtube_login(self.youtube_login.clone());
+                                }
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Sometimes YouTube asks to confirm you're not a bot (more often on Linux). \
+                                         MarkCam then plays the video without signing in, often in lower quality. \
+                                         For full quality, sign in to YouTube in Firefox and turn this on.\n\
+                                         How it works: yt-dlp reads the cookies Firefox saved on this computer and \
+                                         sends YouTube's cookies only to YouTube, the same way Firefox does. \
+                                         Your password is never read or saved, and nothing is sent to MarkCam or \
+                                         anyone else. Firefox doesn't have to be open. (Chrome and Edge lock their cookies, so only Firefox.)",
+                                    )
+                                    .small()
+                                    .color(theme::text_dim()),
+                                );
                                 if let Some(s) = play {
                                     if let Spec::Media(p) = &s {
                                         self.media_path = Some(p.clone());
@@ -5920,6 +5947,46 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(Studio::new(cc.egui_ctx.clone()).expect("init MarkCam")))),
     )
+}
+
+/// Linux: log out / shut down sends SIGTERM (SIGINT from a terminal, SIGHUP when it
+/// closes). Close the window the normal way; if the UI thread doesn't get to it (it can
+/// wait in the Wayland / EGL present while the window isn't shown) leave anyway after a
+/// moment, instead of being killed (SIGABRT) by the session. Settings are already on disk
+/// (saved twice a second).
+#[cfg(target_os = "linux")]
+fn quit_on_signal(ctx: egui::Context) {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    static PIPE_W: AtomicI32 = AtomicI32::new(-1);
+    extern "C" fn on_signal(_: libc::c_int) {
+        // Async-signal-safe: one byte into the pipe.
+        let fd = PIPE_W.load(Ordering::Relaxed);
+        if fd >= 0 {
+            unsafe { libc::write(fd, b"q".as_ptr() as *const libc::c_void, 1) };
+        }
+    }
+    let mut fds = [0 as libc::c_int; 2];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return;
+    }
+    PIPE_W.store(fds[1], Ordering::Relaxed);
+    let handler = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    unsafe {
+        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::signal(sig, handler);
+        }
+    }
+    let read_fd = fds[0];
+    let _ = thread::Builder::new().name("markcam-quit".into()).spawn(move || {
+        let mut b = [0u8; 1];
+        if unsafe { libc::read(read_fd, b.as_mut_ptr() as *mut libc::c_void, 1) } == 1 {
+            tracing::info!("asked to quit by the system");
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.request_repaint();
+            thread::sleep(std::time::Duration::from_millis(1500));
+            std::process::exit(0);
+        }
+    });
 }
 
 #[cfg(test)]

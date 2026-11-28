@@ -29,11 +29,19 @@ SCREEN AS THE PICTURE
   Source > Full screen / "Select area..." works in the normal (X11) session - Linux
   Mint's Cinnamon default. On Wayland sessions screen capture is not available.
 
+YOUTUBE LINKS
+  Sometimes YouTube asks to "confirm you're not a bot" (more often on Linux). MarkCam
+  then plays the video through YouTube's mobile site, often in lower quality. For full
+  quality: sign in to YouTube in Firefox, then Setup > "Full YouTube quality: use my
+  YouTube sign-in from Firefox". Your password is never read; only YouTube's own cookies
+  go to YouTube.
+
 EVERYTHING ELSE
   Same as on Windows: effects that follow your face, virtual backgrounds (Edge
   quality: Light = fast on any laptop, Best = the strongest model), name banners,
   Effect Maker, classroom bubbles (English + Chinese), videos and links as the
-  picture, Freeze, Camera boost. Your data lives in ~/.config/MarkCam.
+  picture, Freeze, Camera boost. Camera settings (focus, white balance...) are
+  Windows-only for now. Your data lives in ~/.config/MarkCam.
 
 UNINSTALL: sudo apt remove markcam  (your ~/.config/MarkCam stays).
 

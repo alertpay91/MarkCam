@@ -29,6 +29,54 @@ fn hidden(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
+/// How yt-dlp asks YouTube for a video. YouTube sometimes answers "Sign in to confirm
+/// you're not a bot" (often on Linux / shared IPs); then MarkCam tries, in order:
+/// the user's YouTube sign-in from their browser (only if turned on in Setup), and the
+/// mobile-site client, which works without signing in but often offers lower quality.
+#[derive(Clone, Debug, PartialEq)]
+enum Access {
+    Plain,
+    /// `--cookies-from-browser <browser>`: yt-dlp reads the browser's saved YouTube
+    /// cookies on this computer and sends them only to YouTube.
+    Login(String),
+    /// `player_client=mweb`: YouTube's mobile site, no sign-in.
+    Mobile,
+}
+
+impl Access {
+    fn args(&self) -> Vec<String> {
+        match self {
+            Access::Plain => Vec::new(),
+            Access::Login(b) => vec!["--cookies-from-browser".into(), b.clone()],
+            Access::Mobile => vec!["--extractor-args".into(), "youtube:player_client=mweb".into()],
+        }
+    }
+}
+
+/// Browser to take the YouTube sign-in from (`None` = never), set from Setup.
+static YT_LOGIN: Mutex<Option<String>> = Mutex::new(None);
+/// The access that last opened a link (the yt-dlp fallback player reuses it).
+static LAST_ACCESS: Mutex<Option<Access>> = Mutex::new(None);
+
+pub fn set_youtube_login(browser: Option<String>) {
+    *YT_LOGIN.lock().unwrap() = browser;
+}
+
+/// The ways to try, in order.
+fn accesses() -> Vec<Access> {
+    let mut v = vec![Access::Plain];
+    if let Some(b) = YT_LOGIN.lock().unwrap().clone() {
+        v.push(Access::Login(b));
+    }
+    v.push(Access::Mobile);
+    v
+}
+
+/// YouTube's "Sign in to confirm you're not a bot" (worth trying another way).
+fn is_bot_check(err: &str) -> bool {
+    err.contains("not a bot") || err.contains("Sign in to confirm")
+}
+
 /// Qualities offered for links (max picture height).
 pub const QUALITIES: [u32; 4] = [360, 480, 720, 1080];
 
@@ -43,22 +91,47 @@ fn format_args(max_h: u32) -> [String; 4] {
 /// Stream URLs for a page link: one (video+audio) or two (video, audio), and the HTTP
 /// headers yt-dlp used to get them (YouTube can refuse a request that looks different).
 fn resolve(url: &str, max_h: u32) -> anyhow::Result<Input> {
-    match resolve_once(url, max_h) {
+    match resolve_any(url, max_h) {
         // YouTube changed something: update yt-dlp and try once more, then its nightly build.
-        Err(_) if crate::tools::update_ytdlp(true) => match resolve_once(url, max_h) {
-            Err(_) if crate::tools::update_ytdlp_nightly() => resolve_once(url, max_h),
+        Err(_) if crate::tools::update_ytdlp(true) => match resolve_any(url, max_h) {
+            Err(_) if crate::tools::update_ytdlp_nightly() => resolve_any(url, max_h),
             r => r,
         },
         r => r,
     }
 }
 
-fn resolve_once(url: &str, max_h: u32) -> anyhow::Result<Input> {
+/// Each [`Access`] in turn while YouTube answers with its bot check.
+fn resolve_any(url: &str, max_h: u32) -> anyhow::Result<Input> {
+    let mut last = None;
+    for a in accesses() {
+        match resolve_once(url, max_h, &a) {
+            Ok(i) => {
+                if a != Access::Plain {
+                    tracing::info!("link opened with {a:?} after YouTube's bot check");
+                }
+                *LAST_ACCESS.lock().unwrap() = Some(a);
+                return Ok(i);
+            }
+            Err(e) => {
+                let bot = is_bot_check(&e.to_string());
+                last = Some(e);
+                if !bot {
+                    break;
+                }
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("can't open this link")))
+}
+
+fn resolve_once(url: &str, max_h: u32, access: &Access) -> anyhow::Result<Input> {
     let out = hidden(crate::tools::ytdlp_command().args([
         "-J",
         "--no-playlist",
         "--no-warnings",
     ])
+    .args(access.args())
     .args(format_args(max_h))
     .arg(url))
     .output()?;
@@ -164,73 +237,22 @@ impl Download {
             let r = (|| -> anyhow::Result<()> {
                 let dir = downloads_dir();
                 std::fs::create_dir_all(&dir)?;
-                let started = std::time::SystemTime::now();
-                let mut child = hidden(
-                    crate::tools::ytdlp_command()
-                        // Titles with emoji / non-Latin letters must come back intact on the pipe.
-                        .env("PYTHONIOENCODING", "utf-8")
-                        .env("PYTHONUTF8", "1"),
-                )
-                .args([
-                    "--encoding",
-                    "utf-8",
-                    "--no-playlist",
-                    "--no-mtime",
-                    "--newline",
-                    "--no-simulate",
-                    "--progress",
-                    "--merge-output-format",
-                    "mp4",
-                    "--ffmpeg-location",
-                    &crate::tools::ffmpeg_dir().to_string_lossy(),
-                    "-o",
-                    &dir.join("%(title).80s [%(height)sp].%(ext)s").to_string_lossy(),
-                    "--print",
-                    "after_move:filepath",
-                ])
-                .args(format_args(max_h))
-                .arg(&url)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()?;
-                // Drain stderr on its own thread so a chatty yt-dlp can't block on a full pipe.
-                let mut errpipe = child.stderr.take();
-                let errs = std::thread::spawn(move || {
-                    let mut err = String::new();
-                    if let Some(e) = errpipe.as_mut() {
-                        let mut b = Vec::new();
-                        let _ = e.read_to_end(&mut b);
-                        err = String::from_utf8_lossy(&b).into_owned();
-                    }
-                    err
-                });
-                let out = child.stdout.take().ok_or_else(|| anyhow::anyhow!("no output"))?;
-                for line in std::io::BufRead::split(std::io::BufReader::new(out), b'\n').map_while(Result::ok) {
-                    let line = String::from_utf8_lossy(&line);
-                    let l = line.trim();
-                    if let Some(pct) = l.split_whitespace().find(|w| w.ends_with('%')) {
-                        *st.lock().unwrap() = format!("downloading… {pct}");
-                    } else if std::path::Path::new(l).is_file() {
-                        *fl.lock().unwrap() = Some(std::path::PathBuf::from(l));
+                let mut last = None;
+                for access in accesses() {
+                    *fl.lock().unwrap() = None;
+                    match download_once(&url, max_h, &dir, &access, &st, &fl) {
+                        Ok(()) => return Ok(()),
+                        Err(e) => {
+                            let bot = is_bot_check(&e.to_string());
+                            last = Some(e);
+                            if !bot {
+                                break;
+                            }
+                            *st.lock().unwrap() = "YouTube asked to confirm you're not a bot, trying another way…".into();
+                        }
                     }
                 }
-                let ok = child.wait()?.success();
-                let err = errs.join().unwrap_or_default();
-                if ok && fl.lock().unwrap().is_none() {
-                    // The path didn't come back readable: take the newest video saved since we started.
-                    *fl.lock().unwrap() = newest_since(&dir, started);
-                }
-                if !ok || fl.lock().unwrap().is_none() {
-                    let line = err
-                        .lines()
-                        .rev()
-                        .find(|l| l.contains("ERROR"))
-                        .or_else(|| err.lines().rev().find(|l| !l.trim().is_empty()))
-                        .unwrap_or("yt-dlp stopped without saving a file")
-                        .to_string();
-                    anyhow::bail!("{}", line.trim_start_matches("ERROR: "));
-                }
-                Ok(())
+                Err(last.unwrap_or_else(|| anyhow::anyhow!("yt-dlp stopped without saving a file")))
             })();
             *st.lock().unwrap() = match r {
                 Ok(()) => "downloaded".into(),
@@ -240,6 +262,85 @@ impl Download {
         });
         Download { status, active, file }
     }
+}
+
+/// One download try with one [`Access`]; progress goes to `st`, the saved file to `fl`.
+fn download_once(
+    url: &str,
+    max_h: u32,
+    dir: &std::path::Path,
+    access: &Access,
+    st: &Arc<Mutex<String>>,
+    fl: &Arc<Mutex<Option<std::path::PathBuf>>>,
+) -> anyhow::Result<()> {
+    let started = std::time::SystemTime::now();
+    let mut child = hidden(
+        crate::tools::ytdlp_command()
+            // Titles with emoji / non-Latin letters must come back intact on the pipe.
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONUTF8", "1"),
+    )
+    .args([
+        "--encoding",
+        "utf-8",
+        "--no-playlist",
+        "--no-mtime",
+        "--newline",
+        "--no-simulate",
+        "--progress",
+        "--merge-output-format",
+        "mp4",
+        "--ffmpeg-location",
+        &crate::tools::ffmpeg_dir().to_string_lossy(),
+        "-o",
+        &dir.join("%(title).80s [%(height)sp].%(ext)s").to_string_lossy(),
+        "--print",
+        "after_move:filepath",
+    ])
+    .args(access.args())
+    .args(format_args(max_h))
+    .arg(url)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()?;
+    // Drain stderr on its own thread so a chatty yt-dlp can't block on a full pipe.
+    let mut errpipe = child.stderr.take();
+    let errs = std::thread::spawn(move || {
+        let mut err = String::new();
+        if let Some(e) = errpipe.as_mut() {
+            let mut b = Vec::new();
+            let _ = e.read_to_end(&mut b);
+            err = String::from_utf8_lossy(&b).into_owned();
+        }
+        err
+    });
+    let out = child.stdout.take().ok_or_else(|| anyhow::anyhow!("no output"))?;
+    for line in std::io::BufRead::split(std::io::BufReader::new(out), b'\n').map_while(Result::ok) {
+        let line = String::from_utf8_lossy(&line);
+        let l = line.trim();
+        if let Some(pct) = l.split_whitespace().find(|w| w.ends_with('%')) {
+            *st.lock().unwrap() = format!("downloading… {pct}");
+        } else if std::path::Path::new(l).is_file() {
+            *fl.lock().unwrap() = Some(std::path::PathBuf::from(l));
+        }
+    }
+    let ok = child.wait()?.success();
+    let err = errs.join().unwrap_or_default();
+    if ok && fl.lock().unwrap().is_none() {
+        // The path didn't come back readable: take the newest video saved since we started.
+        *fl.lock().unwrap() = newest_since(&dir, started);
+    }
+    if !ok || fl.lock().unwrap().is_none() {
+        let line = err
+            .lines()
+            .rev()
+            .find(|l| l.contains("ERROR"))
+            .or_else(|| err.lines().rev().find(|l| !l.trim().is_empty()))
+            .unwrap_or("yt-dlp stopped without saving a file")
+            .to_string();
+        anyhow::bail!("{}", line.trim_start_matches("ERROR: "));
+    }
+    Ok(())
 }
 
 /// Decoded frames waiting to be shown (filled by the reader thread, ~2.5 s max).
@@ -427,6 +528,7 @@ fn spawn(input: &Input, looped: bool, at: f64) -> anyhow::Result<Running> {
         Input::Urls { urls, .. } => (urls.clone(), false),
         Input::ViaYtdlp { page, max_h } => {
             let mut y = crate::tools::ytdlp_command();
+            y.args(LAST_ACCESS.lock().unwrap().clone().unwrap_or(Access::Plain).args());
             y.args(["-q", "--no-warnings", "--no-playlist", "--no-part", "-f", &format!("b[height<={max_h}]/b"), "-o", "-"])
                 .arg(page)
                 .stdin(Stdio::null())

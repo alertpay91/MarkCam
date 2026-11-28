@@ -97,6 +97,9 @@ pub struct Settings {
     pub idle_camera: bool,
     /// Where "Download" saves videos (`None` = Videos\MarkCam).
     pub download_dir: Option<PathBuf>,
+    /// Browser whose YouTube sign-in yt-dlp may use when YouTube asks "are you a bot"
+    /// (`None` = never; then MarkCam falls back to YouTube's mobile site, lower quality).
+    pub youtube_login: Option<String>,
 
     /// Virtual background (`vbg::Choice::id`) and the blur strength 0..1.
     pub background: String,
@@ -169,6 +172,7 @@ impl Default for Settings {
             theme: "midnight".into(),
             idle_camera: true,
             download_dir: None,
+            youtube_login: None,
             background: "off".into(),
             background_blur: 0.6,
             background_quality: 0,
