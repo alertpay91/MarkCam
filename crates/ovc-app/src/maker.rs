@@ -121,7 +121,7 @@ pub struct Project {
 
 /// Where a part goes: (label, x, y, size, pair).
 pub const SPOTS: [(&str, f32, f32, f32, bool); 13] = [
-    ("Whole face", 0.0, 0.5, 4.0, false),
+    ("Whole face", 0.0, 0.05, 4.2, false),
     ("Forehead", 0.0, -0.95, 1.0, false),
     ("Both eyes", 0.0, 0.05, 2.6, false),
     ("Eyes (pair)", 0.6, 0.0, 0.85, true),
