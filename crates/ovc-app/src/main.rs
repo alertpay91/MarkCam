@@ -1305,6 +1305,8 @@ struct Fx {
 
     // Set by the UI every update.
     mirror: bool,
+    /// The picture is a video clip or link: sent as it is (no background, stickers, effects).
+    clip: bool,
     frozen: bool,
     preview_px: (f32, f32),
     /// The face tracker's landmarks, while it runs.
@@ -1378,6 +1380,7 @@ impl Fx {
             w: 0,
             h: 0,
             mirror: false,
+            clip: false,
             frozen: false,
             preview_px: (0.0, 0.0),
             lms_src: None,
@@ -1402,7 +1405,7 @@ impl Fx {
     /// same frame, so the outline never trails behind a moving head or hand (the picture
     /// waits a frame or two for it, like in Zoom). `None` = nothing to show this time.
     fn sync_with_matte(&mut self, data: &Arc<[u8]>, w: u32, h: u32) -> Option<(u64, Arc<[u8]>)> {
-        let ready = match (self.vbg.needs_matte() && self.vbg.wait_for_matte, self.vbg.matte_seq()) {
+        let ready = match (self.vbg.needs_matte() && self.vbg.wait_for_matte && !self.clip, self.vbg.matte_seq()) {
             (true, Some(s)) => s,
             _ => {
                 self.bg_queue.clear();
@@ -1420,6 +1423,44 @@ impl Fx {
         } else {
             None
         }
+    }
+
+    /// A video clip / link: the meeting gets it as it is — virtual background, stickers,
+    /// effects and the name banner are for the webcam picture. Mirror still applies.
+    fn run_clip(&mut self, ui: &egui::Context, t_process: std::time::Instant) {
+        let (w, h) = (self.w, self.h);
+        let flip = self.mirror;
+        let preview_due = self.preview_needed || (self.ui_every != 0 && (self.processed + 1) % self.ui_every as u64 == 0);
+        if flip {
+            let row = w as usize * 4;
+            self.mview.resize(self.cur_rgba.len(), 0);
+            for (d, s) in self.mview.chunks_exact_mut(row).zip(self.cur_rgba.chunks_exact(row)) {
+                for (dp, sp) in d.chunks_exact_mut(4).zip(s.chunks_exact(4).rev()) {
+                    dp.copy_from_slice(sp);
+                }
+            }
+        }
+        let t_vcam = std::time::Instant::now();
+        if flip {
+            self.vcam.frame(&self.mview, w, h);
+        } else {
+            self.vcam.frame(&self.cur_rgba, w, h);
+        }
+        let t_preview = std::time::Instant::now();
+        self.processed += 1;
+        if preview_due {
+            self.preview_needed = false;
+            self.preview = Some(if flip {
+                preview_image(&self.mview, w, h, self.preview_px, false)
+            } else {
+                preview_image(&self.cur_rgba, w, h, self.preview_px, self.mirror)
+            });
+            ui.request_repaint_after(std::time::Duration::from_nanos(1));
+        }
+        self.perf.0 += 1;
+        self.perf.1 += (t_vcam - t_process).as_secs_f64();
+        self.perf.2 += (t_preview - t_vcam).as_secs_f64();
+        self.perf.3 += t_preview.elapsed().as_secs_f64();
     }
 
     /// Color grade is on by default but a no-op at its neutral settings.
@@ -1491,6 +1532,10 @@ impl Fx {
         self.dirty = false;
         self.last_run = std::time::Instant::now();
         let t_process = std::time::Instant::now();
+        if self.clip {
+            self.run_clip(ui, t_process);
+            return;
+        }
         self.rebuild_chain_if_needed();
         let uniforms: Vec<Vec<u8>> = self.enabled().iter().map(|e| e.uniform_bytes()).collect();
         let (w, h) = (self.w, self.h);
@@ -1617,7 +1662,9 @@ impl Fx {
         // Mirror on: the preview flips the camera, but placed layers (speech bubbles,
         // letters…) and the name banner must still read normally. Keep the picture without
         // them in `under` (face stickers drawn there too: they flip with the face).
-        let readable = preview_due
+        // Mirror on: the virtual camera gets that mirrored picture too, every frame.
+        let mirror_out = self.mirror;
+        let readable = (preview_due || mirror_out)
             && self.mirror
             && use_work
             && (self.banner.is_some() || self.overlays.iter().any(|o| o.on && !o.follows_face()));
@@ -1681,30 +1728,43 @@ impl Fx {
             }
         }
 
-        // Feed the final frame (effects + overlays, un-mirrored) to the virtual camera.
-        let t_vcam = std::time::Instant::now();
-        self.vcam.frame(rgba, w, h);
-
-        // Preview: only when due (see `preview_due`), and only as large as it is drawn.
-        let t_preview = std::time::Instant::now();
-        self.processed += 1;
-        if preview_due {
-            self.preview_needed = false;
-            self.preview = Some(if readable {
-                // Mirrored camera, then the placed layers and the name unflipped on top.
-                let row = w as usize * 4;
-                self.mview.resize(self.under.len(), 0);
-                for (d, s) in self.mview.chunks_exact_mut(row).zip(self.under.chunks_exact(row)) {
-                    for (dp, sp) in d.chunks_exact_mut(4).zip(s.chunks_exact(4).rev()) {
-                        dp.copy_from_slice(sp);
-                    }
+        // The mirrored picture with placed layers and the name unflipped on top (preview
+        // and what the meeting gets).
+        let mut mview_ok = false;
+        if readable || mirror_out {
+            let src: &[u8] = if readable { &self.under } else { rgba };
+            let row = w as usize * 4;
+            self.mview.resize(src.len(), 0);
+            for (d, s) in self.mview.chunks_exact_mut(row).zip(src.chunks_exact(row)) {
+                for (dp, sp) in d.chunks_exact_mut(4).zip(s.chunks_exact(4).rev()) {
+                    dp.copy_from_slice(sp);
                 }
+            }
+            if readable {
                 for ov in self.overlays.iter().filter(|o| o.on && !o.follows_face()) {
                     ov.blit_mirrored(&mut self.mview, w, h);
                 }
                 if let Some(b) = &mut self.banner {
                     b.draw(&mut self.mview, w, h);
                 }
+            }
+            mview_ok = true;
+        }
+
+        // Feed the final frame (effects + overlays, mirrored when Mirror is on).
+        let t_vcam = std::time::Instant::now();
+        if mirror_out && mview_ok {
+            self.vcam.frame(&self.mview, w, h);
+        } else {
+            self.vcam.frame(rgba, w, h);
+        }
+
+        // Preview: only when due (see `preview_due`), and only as large as it is drawn.
+        let t_preview = std::time::Instant::now();
+        self.processed += 1;
+        if preview_due {
+            self.preview_needed = false;
+            self.preview = Some(if mview_ok {
                 preview_image(&self.mview, w, h, self.preview_px, false)
             } else {
                 preview_image(rgba, w, h, self.preview_px, self.mirror)
@@ -2968,6 +3028,11 @@ impl Studio {
             fx.preview_needed = true;
         }
         fx.mirror = self.mirror;
+        let clip = matches!(self.current, Spec::Media(_) | Spec::Link(..));
+        if fx.clip != clip {
+            fx.clip = clip;
+            fx.preview_needed = true;
+        }
         fx.frozen = self.frozen;
         fx.preview_px = self.preview_px;
         fx.lms_src = self.tracker.as_ref().map(|t| t.landmarks.clone());
@@ -3180,7 +3245,7 @@ impl Studio {
 
                     if ui
                         .add(egui::Button::new("Mirror").selected(self.mirror))
-                        .on_hover_text("Flip the preview like a mirror. Others always see you un-mirrored.")
+                        .on_hover_text("Flip the picture like a mirror — the meeting / classroom sees it flipped too. Text and the name banner still read normally.")
                         .clicked()
                     {
                         self.mirror = !self.mirror;
@@ -5323,7 +5388,8 @@ impl Studio {
         }
         if let Some(t) = &self.tracker {
             // A frozen picture keeps its masks where they were: no tracking needed.
-            t.want.store(want_face && !self.frozen, Ordering::SeqCst);
+            // A clip goes out without stickers: no tracking either.
+            t.want.store(want_face && !self.frozen && !fx.clip, Ordering::SeqCst);
         }
         // Person segmentation, while a virtual background is chosen (shut down 3 s after).
         let want_bg = fx.vbg.needs_matte();
@@ -5335,7 +5401,7 @@ impl Studio {
             self.seg = Some(w);
         }
         if let Some(sw) = &self.seg {
-            sw.want.store(want_bg && !self.frozen, Ordering::SeqCst);
+            sw.want.store(want_bg && !self.frozen && !fx.clip, Ordering::SeqCst);
             sw.quality.store(fx.vbg.quality, Ordering::SeqCst);
             fx.vbg.wait_for_matte = sw.fast.load(Ordering::SeqCst);
         }
