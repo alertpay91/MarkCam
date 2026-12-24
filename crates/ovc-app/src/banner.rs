@@ -104,8 +104,8 @@ impl Default for BannerDef {
 // Fonts and text
 // ─────────────────────────────────────────────────────────────────────────────────────
 
-struct Fonts {
-    round: FontArc,
+pub(crate) struct Fonts {
+    pub(crate) round: FontArc,
     bold: FontArc,
     semi: FontArc,
     comic: FontArc,
@@ -113,7 +113,7 @@ struct Fonts {
     cjk: Option<FontArc>,
 }
 
-fn fonts() -> &'static Fonts {
+pub(crate) fn fonts() -> &'static Fonts {
     static F: std::sync::OnceLock<Fonts> = std::sync::OnceLock::new();
     F.get_or_init(|| {
         let f = |b: &'static [u8]| FontArc::try_from_slice(b).expect("bundled font");
@@ -138,7 +138,7 @@ fn fonts() -> &'static Fonts {
 /// A line of text as a vector path at size `px` (em height), starting at x = 0 with the
 /// baseline at y = 0. Characters the font lacks come from the CJK font. Returns the path
 /// and the advance width.
-fn text_path(font: &FontArc, text: &str, px: f32) -> (Option<Path>, f32) {
+pub(crate) fn text_path(font: &FontArc, text: &str, px: f32) -> (Option<Path>, f32) {
     let fs = fonts();
     let mut pb = PathBuilder::new();
     let mut x = 0.0f32;
@@ -207,23 +207,23 @@ fn text_path(font: &FontArc, text: &str, px: f32) -> (Option<Path>, f32) {
 // Drawing helpers
 // ─────────────────────────────────────────────────────────────────────────────────────
 
-fn rgba(c: [u8; 3], a: f32) -> Color {
+pub(crate) fn rgba(c: [u8; 3], a: f32) -> Color {
     Color::from_rgba8(c[0], c[1], c[2], (a.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
-fn shade(c: [u8; 3], k: f32) -> [u8; 3] {
+pub(crate) fn shade(c: [u8; 3], k: f32) -> [u8; 3] {
     let f = |v: u8| if k >= 1.0 { (v as f32 + (255.0 - v as f32) * (k - 1.0)).min(255.0) as u8 } else { (v as f32 * k) as u8 };
     [f(c[0]), f(c[1]), f(c[2])]
 }
 
-fn solid(c: Color) -> Paint<'static> {
+pub(crate) fn solid(c: Color) -> Paint<'static> {
     let mut p = Paint::default();
     p.set_color(c);
     p.anti_alias = true;
     p
 }
 
-fn vgrad(y0: f32, y1: f32, stops: &[(f32, Color)]) -> Paint<'static> {
+pub(crate) fn vgrad(y0: f32, y1: f32, stops: &[(f32, Color)]) -> Paint<'static> {
     let mut p = Paint::default();
     p.anti_alias = true;
     p.shader = LinearGradient::new(Point::from_xy(0.0, y0), Point::from_xy(0.0, y1), stops.iter().map(|(o, c)| GradientStop::new(*o, *c)).collect(), SpreadMode::Pad, Transform::identity())
@@ -231,7 +231,7 @@ fn vgrad(y0: f32, y1: f32, stops: &[(f32, Color)]) -> Paint<'static> {
     p
 }
 
-fn rrect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Path {
+pub(crate) fn rrect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Path {
     let r = r.min(w / 2.0).min(h / 2.0);
     let k = 0.5523 * r;
     let mut pb = PathBuilder::new();
@@ -248,7 +248,7 @@ fn rrect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Path {
     pb.finish().unwrap()
 }
 
-fn circle(cx: f32, cy: f32, r: f32) -> Path {
+pub(crate) fn circle(cx: f32, cy: f32, r: f32) -> Path {
     PathBuilder::from_circle(cx, cy, r.max(0.5)).unwrap()
 }
 
@@ -305,7 +305,7 @@ fn blur(pm: &mut Pixmap, radius: f32) {
     pm.data_mut().copy_from_slice(&a);
 }
 /// A soft drop shadow of `path` (offset, blur, darkness) into `pm`.
-fn shadow(pm: &mut Pixmap, path: &Path, dx: f32, dy: f32, radius: f32, alpha: f32) {
+pub(crate) fn shadow(pm: &mut Pixmap, path: &Path, dx: f32, dy: f32, radius: f32, alpha: f32) {
     let Some(mut s) = Pixmap::new(pm.width(), pm.height()) else { return };
     s.fill_path(path, &solid(Color::from_rgba8(0, 0, 0, (alpha * 255.0) as u8)), FillRule::Winding, Transform::from_translate(dx, dy), None);
     blur(&mut s, radius);
@@ -329,7 +329,7 @@ fn glow(pm: &mut Pixmap, path: &Path, c: Color, stroke: Option<f32>, radius: f32
 
 /// Text with an outline behind it (and optional 3D extrusion / drop shadow).
 #[allow(clippy::too_many_arguments)]
-fn draw_text(pm: &mut Pixmap, path: &Path, at: (f32, f32), fill: &Paint, outline: Option<(Color, f32)>, extrude: Option<(Color, f32)>, drop: Option<(f32, f32)>) {
+pub(crate) fn draw_text(pm: &mut Pixmap, path: &Path, at: (f32, f32), fill: &Paint, outline: Option<(Color, f32)>, extrude: Option<(Color, f32)>, drop: Option<(f32, f32)>) {
     let tf = Transform::from_translate(at.0, at.1);
     let st = |w: f32| Stroke { width: w, line_join: LineJoin::Round, line_cap: LineCap::Round, ..Default::default() };
     if let Some((dist, a)) = drop {
@@ -604,7 +604,7 @@ pub fn build(def: &BannerDef, frame_w: u32, frame_h: u32, icon: Option<&(Vec<u8>
 // Live: animation and compositing
 // ─────────────────────────────────────────────────────────────────────────────────────
 
-fn ease_out_back(t: f32) -> f32 {
+pub(crate) fn ease_out_back(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     let (c1, c3) = (1.70158f32, 2.70158f32);
     1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
@@ -617,7 +617,7 @@ fn ease_in_cubic(t: f32) -> f32 {
 
 /// Blend a premultiplied pixmap onto a straight RGBA frame at (x, y) with opacity `ga`,
 /// optionally with a light sweep (`shine` = band center x in frame px, band width).
-fn blend(frame: &mut [u8], fw: u32, fh: u32, pm: &Pixmap, x: i32, y: i32, ga: f32, shine: Option<(f32, f32)>) {
+pub(crate) fn blend(frame: &mut [u8], fw: u32, fh: u32, pm: &Pixmap, x: i32, y: i32, ga: f32, shine: Option<(f32, f32)>) {
     let (pw, ph) = (pm.width() as i32, pm.height() as i32);
     let (x0, x1) = (x.max(0), (x + pw).min(fw as i32));
     let (y0, y1) = (y.max(0), (y + ph).min(fh as i32));
@@ -652,7 +652,7 @@ fn blend(frame: &mut [u8], fw: u32, fh: u32, pm: &Pixmap, x: i32, y: i32, ga: f3
 }
 
 /// Like `blend` but scaled by `s` around the pixmap center placed at (cx, cy).
-fn blend_scaled(frame: &mut [u8], fw: u32, fh: u32, pm: &Pixmap, cx: f32, cy: f32, s: f32, ga: f32) {
+pub(crate) fn blend_scaled(frame: &mut [u8], fw: u32, fh: u32, pm: &Pixmap, cx: f32, cy: f32, s: f32, ga: f32) {
     if s <= 0.01 {
         return;
     }

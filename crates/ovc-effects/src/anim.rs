@@ -7,6 +7,9 @@
 
 use crate::cpu::ColorMatrix;
 
+mod festive;
+mod scenes;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AnimKind {
     Fire,
@@ -30,10 +33,27 @@ pub enum AnimKind {
     Butterflies,
     Notes,
     Disco,
+    // Christmas and New Year (anim/festive.rs).
+    FairyLights,
+    Baubles,
+    Santa,
+    Crystals,
+    Frost,
+    Aurora,
+    GoldenBokeh,
+    GoldParty,
+    Midnight,
+    // For opposites (anim/scenes.rs).
+    HotDay,
+    Night,
+    Bright,
+    Flashlight,
+    Speed,
+    SlowMotion,
 }
 
 impl AnimKind {
-    pub const ALL: [AnimKind; 21] = [
+    pub const ALL: [AnimKind; 36] = [
         AnimKind::Fire,
         AnimKind::Matrix,
         AnimKind::Snow,
@@ -55,11 +75,42 @@ impl AnimKind {
         AnimKind::Butterflies,
         AnimKind::Notes,
         AnimKind::Disco,
+        AnimKind::FairyLights,
+        AnimKind::Baubles,
+        AnimKind::Santa,
+        AnimKind::Crystals,
+        AnimKind::Frost,
+        AnimKind::Aurora,
+        AnimKind::GoldenBokeh,
+        AnimKind::GoldParty,
+        AnimKind::Midnight,
+        AnimKind::HotDay,
+        AnimKind::Night,
+        AnimKind::Bright,
+        AnimKind::Flashlight,
+        AnimKind::Speed,
+        AnimKind::SlowMotion,
     ];
 
     /// Weather effects (for a weather lesson): shown together in the effect list.
     pub fn is_weather(self) -> bool {
-        matches!(self, AnimKind::Rain | AnimKind::Snow | AnimKind::Storm | AnimKind::Wind | AnimKind::Sunshine | AnimKind::Fog)
+        matches!(self, AnimKind::Rain | AnimKind::Snow | AnimKind::Storm | AnimKind::Wind | AnimKind::Sunshine | AnimKind::Fog | AnimKind::HotDay | AnimKind::Night)
+    }
+
+    /// Christmas and New Year effects: they have their own page in the effect list.
+    pub fn is_festive(self) -> bool {
+        matches!(
+            self,
+            AnimKind::FairyLights
+                | AnimKind::Baubles
+                | AnimKind::Santa
+                | AnimKind::Crystals
+                | AnimKind::Frost
+                | AnimKind::Aurora
+                | AnimKind::GoldenBokeh
+                | AnimKind::GoldParty
+                | AnimKind::Midnight
+        )
     }
 
     pub fn name(self) -> &'static str {
@@ -85,6 +136,21 @@ impl AnimKind {
             AnimKind::Butterflies => "Butterflies",
             AnimKind::Notes => "Music notes",
             AnimKind::Disco => "Disco lights",
+            AnimKind::FairyLights => "Fairy lights",
+            AnimKind::Baubles => "Garland & baubles",
+            AnimKind::Santa => "Santa's sleigh",
+            AnimKind::Crystals => "Ice crystals",
+            AnimKind::Frost => "Frosted window",
+            AnimKind::Aurora => "Northern lights",
+            AnimKind::GoldenBokeh => "Golden glow",
+            AnimKind::GoldParty => "Golden confetti",
+            AnimKind::Midnight => "Midnight fireworks",
+            AnimKind::HotDay => "Hot day",
+            AnimKind::Night => "Night sky",
+            AnimKind::Bright => "Bright light",
+            AnimKind::Flashlight => "Flashlight",
+            AnimKind::Speed => "Speed lines",
+            AnimKind::SlowMotion => "Slow motion",
         }
     }
 
@@ -111,6 +177,21 @@ impl AnimKind {
             AnimKind::Butterflies => "butterflies",
             AnimKind::Notes => "notes",
             AnimKind::Disco => "disco",
+            AnimKind::FairyLights => "fairy_lights",
+            AnimKind::Baubles => "baubles",
+            AnimKind::Santa => "santa",
+            AnimKind::Crystals => "crystals",
+            AnimKind::Frost => "frost",
+            AnimKind::Aurora => "aurora",
+            AnimKind::GoldenBokeh => "golden_bokeh",
+            AnimKind::GoldParty => "gold_party",
+            AnimKind::Midnight => "midnight",
+            AnimKind::HotDay => "hot_day",
+            AnimKind::Night => "night",
+            AnimKind::Bright => "bright",
+            AnimKind::Flashlight => "flashlight",
+            AnimKind::Speed => "speed",
+            AnimKind::SlowMotion => "slow_motion",
         }
     }
 
@@ -263,7 +344,7 @@ impl Anim {
             splashes: Vec::new(),
             flash: 0.0,
             bolt: None,
-            next_bolt: if kind == AnimKind::Fireworks { 0.3 } else { 3.0 },
+            next_bolt: if matches!(kind, AnimKind::Fireworks | AnimKind::Midnight) { 0.3 } else { 3.0 },
             fog: Vec::new(),
             lattice: Vec::new(),
         }
@@ -299,6 +380,21 @@ impl Anim {
             AnimKind::Fog => self.fog(rgba, wu, hu, dt, amount),
             AnimKind::Fireworks => self.fireworks(rgba, wu, hu, dt, amount),
             AnimKind::Disco => self.disco(rgba, wu, hu, amount),
+            AnimKind::FairyLights => self.fairy_lights(rgba, wu, hu, amount),
+            AnimKind::Baubles => self.baubles(rgba, wu, hu, amount),
+            AnimKind::Santa => self.santa(rgba, wu, hu, dt, amount),
+            AnimKind::Crystals => self.crystals(rgba, wu, hu, dt, amount),
+            AnimKind::Frost => self.frost(rgba, wu, hu, amount),
+            AnimKind::Aurora => self.aurora(rgba, wu, hu, amount),
+            AnimKind::GoldenBokeh => self.golden_bokeh(rgba, wu, hu, dt, amount),
+            AnimKind::GoldParty => self.gold_party(rgba, wu, hu, dt, amount),
+            AnimKind::Midnight => self.midnight(rgba, wu, hu, dt, amount),
+            AnimKind::HotDay => self.hot_day(rgba, wu, hu, amount),
+            AnimKind::Night => self.night(rgba, wu, hu, amount),
+            AnimKind::Bright => self.bright(rgba, wu, hu, amount),
+            AnimKind::Flashlight => self.flashlight(rgba, wu, hu, amount),
+            AnimKind::Speed => self.speed(rgba, wu, hu, amount),
+            AnimKind::SlowMotion => self.slow_motion(rgba, wu, hu, dt, amount),
             _ => self.particles(rgba, wu, hu, dt, amount),
         }
     }

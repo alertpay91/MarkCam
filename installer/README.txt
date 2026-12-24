@@ -26,7 +26,8 @@ TOP BAR
     in ClassIn - face effects then apply to that face), a video file, or
     "Play from link" (YouTube, Twitch, Facebook... live too; pick 360p-1080p,
     or "Download" to save it in Videos\MarkCam).
-  - Mirror: flips only your preview; others always see you the right way round.
+  - Mirror: flips the picture like a mirror, for the class too. Text, the name banner,
+    timer and dice still read normally.
   - Freeze (key F): holds the picture still while effects, GIFs and masks keep
     moving - for a quick stretch during a lesson. Click again to go live.
 
@@ -36,7 +37,11 @@ PLAYING A VIDEO / LINK
 
 EFFECTS (right panel)
   - Search all effects, browse categories, or MarkCam's own Animated (Fire,
-    Matrix, Snow, Rain, Balloons...), Distortions (Bulge, Swirl...) and Color filters.
+    Matrix, Snow, Rain, Balloons...), Distortions (Bulge, Swirl, Big eyes, Tiny head...)
+    and Color filters.
+  - Timer, dice, stars: a countdown or stopwatch, dice to roll, reward stars to give.
+  - Opposites: Big / Small, Hot / Cold, Day / Night... one click a side, with the word.
+  - Christmas & New Year: sleigh, garland, fairy lights, snow crystals, fireworks...
   - "Make your own effect" (Effect Maker): build a face effect from emoji, pictures,
     GIFs or a photo, place it with the mouse, animate it, save and share (.markcam).
   - "Name banner" (key N, or the Name button on top): your name at the bottom of the

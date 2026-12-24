@@ -48,9 +48,29 @@ fn filters_all() {
     }
 }
 
+// In four parts, so that the test runner can do them side by side.
 #[test]
-fn anims_all_sizes_long_run() {
-    for kind in AnimKind::ALL {
+fn anims_all_sizes_long_run_1() {
+    long_run(0);
+}
+
+#[test]
+fn anims_all_sizes_long_run_2() {
+    long_run(1);
+}
+
+#[test]
+fn anims_all_sizes_long_run_3() {
+    long_run(2);
+}
+
+#[test]
+fn anims_all_sizes_long_run_4() {
+    long_run(3);
+}
+
+fn long_run(part: usize) {
+    for kind in AnimKind::ALL.into_iter().skip(part).step_by(4) {
         let mut a = Anim::new(kind);
         for (i, (w, h)) in SIZES.iter().cycle().take(SIZES.len() * 2).enumerate() {
             let mut img = frame(*w, *h);

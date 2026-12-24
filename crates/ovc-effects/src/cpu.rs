@@ -338,10 +338,17 @@ pub enum WarpKind {
     Tall,
     Wide,
     Ripple,
+    Big,
+    Small,
+    BigHead,
+    SmallHead,
+    BigEyes,
+    BigMouth,
+    UpsideDown,
 }
 
 impl WarpKind {
-    pub const ALL: [WarpKind; 16] = [
+    pub const ALL: [WarpKind; 23] = [
         WarpKind::None,
         WarpKind::Bulge,
         WarpKind::Pinch,
@@ -358,6 +365,13 @@ impl WarpKind {
         WarpKind::Tall,
         WarpKind::Wide,
         WarpKind::Ripple,
+        WarpKind::Big,
+        WarpKind::Small,
+        WarpKind::BigHead,
+        WarpKind::SmallHead,
+        WarpKind::BigEyes,
+        WarpKind::BigMouth,
+        WarpKind::UpsideDown,
     ];
 
     pub fn name(self) -> &'static str {
@@ -378,6 +392,13 @@ impl WarpKind {
             WarpKind::Tall => "Tall and thin",
             WarpKind::Wide => "Short and wide",
             WarpKind::Ripple => "Water ripple",
+            WarpKind::Big => "Big me",
+            WarpKind::Small => "Tiny me",
+            WarpKind::BigHead => "Big head",
+            WarpKind::SmallHead => "Tiny head",
+            WarpKind::BigEyes => "Big eyes",
+            WarpKind::BigMouth => "Big mouth",
+            WarpKind::UpsideDown => "Upside down",
         }
     }
 
@@ -399,6 +420,13 @@ impl WarpKind {
             WarpKind::Tall => "tall",
             WarpKind::Wide => "wide",
             WarpKind::Ripple => "ripple",
+            WarpKind::Big => "big",
+            WarpKind::Small => "small",
+            WarpKind::BigHead => "big_head",
+            WarpKind::SmallHead => "small_head",
+            WarpKind::BigEyes => "big_eyes",
+            WarpKind::BigMouth => "big_mouth",
+            WarpKind::UpsideDown => "upside_down",
         }
     }
 
@@ -408,12 +436,20 @@ impl WarpKind {
 
     /// Picture-only kinds with nothing to set (no strength slider).
     pub fn fixed(self) -> bool {
-        matches!(self, WarpKind::MirrorLeft | WarpKind::MirrorRight | WarpKind::MirrorTop | WarpKind::MirrorBottom | WarpKind::Quad | WarpKind::Four)
+        matches!(self, WarpKind::MirrorLeft | WarpKind::MirrorRight | WarpKind::MirrorTop | WarpKind::MirrorBottom | WarpKind::Quad | WarpKind::Four | WarpKind::UpsideDown)
     }
 
-    /// Whether it acts around a movable center (bulge, pinch, swirl).
+    /// Whether it acts around a movable center (bulge, pinch, swirl, face parts, zoom).
     pub fn has_center(self) -> bool {
-        matches!(self, WarpKind::Bulge | WarpKind::Pinch | WarpKind::Swirl)
+        self.local() || self == WarpKind::Big
+    }
+
+    /// Changes only a circle around its center (so it has a size).
+    pub fn local(self) -> bool {
+        matches!(
+            self,
+            WarpKind::Bulge | WarpKind::Pinch | WarpKind::Swirl | WarpKind::BigHead | WarpKind::SmallHead | WarpKind::BigEyes | WarpKind::BigMouth
+        )
     }
 }
 
@@ -449,7 +485,85 @@ impl Warp {
         let s = self.strength.clamp(0.0, 1.0);
         match self.kind {
             WarpKind::None => dst.copy_from_slice(src),
-            WarpKind::Bulge | WarpKind::Pinch | WarpKind::Swirl | WarpKind::Fisheye => {
+            WarpKind::Big => {
+                // Closer: the picture enlarged around the center (always inside the frame).
+                let k = 1.0 + s * 1.3;
+                let (cx, cy) = (self.cx.clamp(0.0, 1.0) * w as f32, self.cy.clamp(0.0, 1.0) * h as f32);
+                let xs = lerp_axis(w, w, |x| cx + (x - cx) / k);
+                let ys = lerp_axis(h, h, |y| cy + (y - cy) / k);
+                for (row, y) in dst.chunks_exact_mut(w * 4).zip(ys) {
+                    lerp_row(src, w, y, &xs, row);
+                }
+            }
+            WarpKind::Small => {
+                // The whole picture small, standing at the bottom, over a blurred, darker
+                // copy of itself.
+                const B: usize = 32;
+                let (bw, bh) = (w.div_ceil(B).max(2), h.div_ceil(B).max(2));
+                let mut tiny = vec![0u8; bw * bh * 4];
+                for by in 0..bh {
+                    for bx in 0..bw {
+                        let mut sum = [0u32; 3];
+                        for iy in 0..8 {
+                            for ix in 0..8 {
+                                let sx = ((bx * 8 + ix) * w / (bw * 8)).min(w - 1);
+                                let sy = ((by * 8 + iy) * h / (bh * 8)).min(h - 1);
+                                for c in 0..3 {
+                                    sum[c] += src[(sy * w + sx) * 4 + c] as u32;
+                                }
+                            }
+                        }
+                        let o = (by * bw + bx) * 4;
+                        for c in 0..3 {
+                            tiny[o + c] = (sum[c] / 64 * 5 / 8) as u8;
+                        }
+                        tiny[o + 3] = 255;
+                    }
+                }
+                // Halved first (averaging 2x2), so that it doesn't shimmer when small.
+                let (hw, hh) = ((w / 2).max(2), (h / 2).max(2));
+                let mut half = vec![0u8; hw * hh * 4];
+                for (y, row) in half.chunks_exact_mut(hw * 4).enumerate() {
+                    let sy = (y * 2).min(h - 2);
+                    for (x, o) in row.chunks_exact_mut(4).enumerate() {
+                        let sx = (x * 2).min(w - 2);
+                        let (a, b) = ((sy * w + sx) * 4, ((sy + 1) * w + sx) * 4);
+                        for c in 0..4 {
+                            o[c] = ((src[a + c] as u32 + src[a + 4 + c] as u32 + src[b + c] as u32 + src[b + 4 + c] as u32 + 2) / 4) as u8;
+                        }
+                    }
+                }
+                let k = 1.0 - s * 0.72;
+                let (iw, ih) = (((w as f32 * k) as usize).clamp(1, w), ((h as f32 * k) as usize).clamp(1, h));
+                let (x0, y0) = ((w - iw) / 2, h - ih);
+                let bx = lerp_axis(w, bw, |x| x / w as f32 * bw as f32);
+                let by = lerp_axis(h, bh, |y| y / h as f32 * bh as f32);
+                let ix = lerp_axis(iw, hw, |x| x / iw as f32 * hw as f32);
+                let iy = lerp_axis(ih, hh, |y| y / ih as f32 * hh as f32);
+                for (y, row) in dst.chunks_exact_mut(w * 4).enumerate() {
+                    if y < y0 {
+                        lerp_row(&tiny, bw, by[y], &bx, row);
+                    } else {
+                        lerp_row(&tiny, bw, by[y], &bx[..x0], &mut row[..x0 * 4]);
+                        lerp_row(&half, hw, iy[y - y0], &ix, &mut row[x0 * 4..(x0 + iw) * 4]);
+                        lerp_row(&tiny, bw, by[y], &bx[x0 + iw..], &mut row[(x0 + iw) * 4..]);
+                    }
+                }
+            }
+            WarpKind::UpsideDown => {
+                for (d, p) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4).rev()) {
+                    d.copy_from_slice(p);
+                }
+            }
+            // The kinds drawn from a cached map (`local` ones and the fisheye).
+            WarpKind::Bulge
+            | WarpKind::Pinch
+            | WarpKind::Swirl
+            | WarpKind::Fisheye
+            | WarpKind::BigHead
+            | WarpKind::SmallHead
+            | WarpKind::BigEyes
+            | WarpKind::BigMouth => {
                 // One-off use (tests): build the map and apply it.
                 WarpRenderer::default().apply(self, src, dst, w as u32, h as u32, t);
             }
@@ -584,6 +698,33 @@ impl Warp {
 
 }
 
+/// For each of `n` output pixels: the source pixel (of `len` ≥ 2) before it and the weight
+/// of the next one (0..=256). `f` maps a position in the output to one in the source.
+fn lerp_axis(n: usize, len: usize, f: impl Fn(f32) -> f32) -> Vec<(usize, u32)> {
+    (0..n)
+        .map(|i| {
+            let v = ((f(i as f32 + 0.5) - 0.5).max(0.0) * 256.0) as usize;
+            let v = v.min((len - 1) * 256);
+            let i = (v >> 8).min(len - 2);
+            (i, (v - i * 256) as u32)
+        })
+        .collect()
+}
+
+/// One output row, blended from the source rows around `y` at the columns `xs`.
+fn lerp_row(src: &[u8], w: usize, y: (usize, u32), xs: &[(usize, u32)], out: &mut [u8]) {
+    let (a, b) = (&src[y.0 * w * 4..(y.0 + 1) * w * 4], &src[(y.0 + 1) * w * 4..(y.0 + 2) * w * 4]);
+    let ay = y.1;
+    for (o, &(x, ax)) in out.chunks_exact_mut(4).zip(xs) {
+        let (p, q) = (&a[x * 4..x * 4 + 8], &b[x * 4..x * 4 + 8]);
+        for c in 0..4 {
+            let top = p[c] as u32 * (256 - ax) + p[c + 4] as u32 * ax;
+            let bot = q[c] as u32 * (256 - ax) + q[c + 4] as u32 * ax;
+            o[c] = ((top * (256 - ay) + bot * ay) >> 16) as u8;
+        }
+    }
+}
+
 /// Renders the radial distortions (bulge, pinch, swirl, fisheye) from a cached
 /// displacement map, so the per-frame cost is just a bilinear gather.
 ///
@@ -593,6 +734,8 @@ impl Warp {
 /// doesn't trigger rebuilds). Fisheye's map covers the whole frame.
 #[derive(Default)]
 pub struct WarpRenderer {
+    /// Big eyes: where the eyes are (fractions of the frame), when a face is tracked.
+    pub eyes: Option<[[f32; 2]; 2]>,
     key: Option<(WarpKind, u32, u32, u32, u32)>,
     /// Map side (local warps: 2R) or frame size (fisheye).
     mw: usize,
@@ -610,7 +753,7 @@ impl WarpRenderer {
         if wu < 2 || hu < 2 || src.len() < wu * hu * 4 || dst.len() < wu * hu * 4 {
             return;
         }
-        let local = warp.kind.has_center();
+        let local = warp.kind.local();
         if !local && warp.kind != WarpKind::Fisheye {
             warp.apply(src, dst, w, h, t);
             return;
@@ -624,6 +767,21 @@ impl WarpRenderer {
             self.build(warp.kind, s, r, wu, hu);
         }
         dst[..wu * hu * 4].copy_from_slice(&src[..wu * hu * 4]);
+        if warp.kind == WarpKind::BigEyes {
+            // Two circles; without a face, on both sides of the center.
+            let dx = r as f32 * 1.1 / w as f32;
+            for [cx, cy] in self.eyes.unwrap_or([[warp.cx - dx, warp.cy], [warp.cx + dx, warp.cy]]) {
+                self.patch(&Warp { cx, cy, ..*warp }, r, src, dst, wu, hu);
+            }
+        } else {
+            self.patch(warp, r, src, dst, wu, hu);
+        }
+    }
+
+    /// Lay the displacement map over `dst` (already a copy of `src`) at the warp's center.
+    fn patch(&self, warp: &Warp, r: usize, src: &[u8], dst: &mut [u8], wu: usize, hu: usize) {
+        let local = warp.kind.local();
+        let (w, h) = (wu, hu);
         // Where the map's top-left lands in the frame.
         let (ox, oy) = if local {
             ((warp.cx * w as f32).round() as isize - r as isize, (warp.cy * h as f32).round() as isize - r as isize)
@@ -694,6 +852,17 @@ impl WarpRenderer {
                     // Sample farther out → the middle shrinks.
                     WarpKind::Pinch => {
                         let k = rn.max(1e-3).powf(-s * 0.7).min(1.0 / rn.max(1e-3));
+                        (dx * k, dy * k)
+                    }
+                    // Evenly enlarged / shrunk inside, easing into the picture at the rim.
+                    WarpKind::BigHead | WarpKind::BigEyes | WarpKind::BigMouth => {
+                        let m = 1.0 / (1.0 + s * if kind == WarpKind::BigHead { 0.95 } else { 2.0 });
+                        let k = m + (1.0 - m) * rn * rn;
+                        (dx * k, dy * k)
+                    }
+                    WarpKind::SmallHead => {
+                        let m = 1.0 + s * 0.5;
+                        let k = m - (m - 1.0) * rn * rn;
                         (dx * k, dy * k)
                     }
                     WarpKind::Swirl => {

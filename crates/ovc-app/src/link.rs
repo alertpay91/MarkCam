@@ -884,7 +884,7 @@ mod tests {
             }
         }
         assert!(crate::tools::deno().is_file(), "deno was not fetched");
-        let r = super::resolve_once("https://www.youtube.com/watch?v=79nLO3-tuoY", 720);
+        let r = super::resolve_once("https://www.youtube.com/watch?v=79nLO3-tuoY", 720, &super::Access::Plain);
         assert!(r.is_ok(), "{:?}", r.err());
     }
 }

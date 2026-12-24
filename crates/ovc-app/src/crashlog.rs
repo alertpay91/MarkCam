@@ -5,9 +5,13 @@
 use std::io::Write;
 
 fn write(text: &str) {
+    write_to("crash.log", text);
+}
+
+fn write_to(file: &str, text: &str) {
     let dir = crate::settings::app_dir();
     let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("crash.log");
+    let path = dir.join(file);
     // Keep it small: start over past 256 KB.
     if std::fs::metadata(&path).map(|m| m.len() > 256 * 1024).unwrap_or(false) {
         let _ = std::fs::remove_file(&path);
@@ -15,6 +19,37 @@ fn write(text: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let _ = writeln!(f, "==== MarkCam {} · unix time {now}\n{text}\n", env!("CARGO_PKG_VERSION"));
+    }
+}
+
+/// The webcam picture stood still for a moment: note where the time went, in
+/// `<data dir>/stall.log` (at most one note every 5 s; written on its own thread, the disk
+/// may be what is slow).
+pub fn stall(gap: f32, camera: f32, waiting: f32, effects_before: f32) {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if last.is_some_and(|l| l.elapsed().as_secs() < 5) {
+        return;
+    }
+    *last = Some(std::time::Instant::now());
+    let text = format!(
+        "picture stood still {:.0} ms: waiting for the camera {:.0} ms, for MarkCam's window {:.0} ms, effects {:.0} ms",
+        gap * 1000.0,
+        camera * 1000.0,
+        waiting * 1000.0,
+        effects_before * 1000.0
+    );
+    let _ = std::thread::Builder::new().name("markcam-stall-log".into()).spawn(move || write_to("stall.log", &text));
+}
+
+/// Let this thread go first when the computer is busy (an installer starting, an "allow
+/// this app" question): the class must not see the picture stop. For the threads that make
+/// and send the picture, and the window's own (they wait for each other).
+pub fn picture_thread() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     }
 }
 

@@ -12,9 +12,15 @@ made by a teacher, for teachers. Windows 10 / 11 and Linux (Linux Mint 22, Ubunt
 - **Name banners:** your name at the bottom of the picture in 3D styles, sliding in and out
   (any text, Chinese too). Key **N**.
 - **Classroom phrases:** 84 speech bubbles in English with a Chinese translation.
+- **Christmas and New Year:** Santa's sleigh, garland and baubles, fairy lights, ice crystals,
+  a frosted window, northern lights, golden confetti, midnight fireworks.
+- **Opposites:** big / small, tall / short, hot / cold, day / night, light / dark, fast / slow…
+  one click each, with the word on the picture in English and Chinese.
+- **Timer, dice, reward stars:** a countdown or stopwatch, one or two dice, stars to earn.
 - **Weather:** rain, snow, thunderstorm, wind, sunshine, fog — over the whole picture.
 - **Whole-picture fun:** fireworks, disco lights, butterflies, music notes, flower petals,
   sparkles; looks like pop art, comic dots, night vision, old TV, glitch; "four of me",
+  big or tiny head, big eyes, big mouth, upside down,
   tall and thin, water ripple; color filters.
 - **Camera settings:** your webcam's own brightness, focus, white balance, exposure, zoom
   and anti-flicker (50 / 60 Hz), set in the camera itself, remembered and set again every

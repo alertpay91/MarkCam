@@ -26,6 +26,7 @@ fn open_folder(dir: &Path) {
 }
 mod banner;
 mod camctl;
+mod classtools;
 mod crashlog;
 mod boost;
 mod maker;
@@ -161,6 +162,9 @@ fn worker(
     ui: egui::Context,
     fx: Arc<Mutex<Fx>>,
 ) {
+    crashlog::picture_thread();
+    // For the stall log: how long the last pass waited for the lock and ran.
+    let mut last_pass = (0.0f32, 0.0f32);
     let mut cur_gen = 0u64;
     let mut src: Option<Box<dyn CaptureSource>> = None;
     let mut seq = 0u64;
@@ -209,6 +213,7 @@ fn worker(
         let g = gen.load(Ordering::SeqCst);
         if g != cur_gen {
             cur_gen = g;
+            last_frame = None;
             let s = spec.lock().unwrap().clone();
             *err.lock().unwrap() = None;
             *status.lock().unwrap() = None;
@@ -228,7 +233,9 @@ fn worker(
             }
         }
         match src.as_mut() {
-            Some(s) => match s.next_frame() {
+            Some(s) => {
+                let t_camera = std::time::Instant::now();
+                match s.next_frame() {
                 Ok(Some(f)) => {
                     seq += 1;
                     // The face tracker reads the raw frame; the pipeline makes the picture
@@ -241,12 +248,16 @@ fn worker(
                         if gap > 40_000 {
                             JITTER[3].fetch_add(1, Ordering::Relaxed);
                         }
+                        if gap > 300_000 && matches!(*spec.lock().unwrap(), Spec::Camera { .. }) {
+                            crashlog::stall(gap as f32 / 1e6, (t_lock - t_camera).as_secs_f32(), last_pass.0, last_pass.1);
+                        }
                     }
                     let mut guard = fx.lock().unwrap();
                     guard.in_seq = seq;
                     let t_run = std::time::Instant::now();
                     guard.run(&ui, Some((&f.data, f.format.width, f.format.height)));
                     drop(guard);
+                    last_pass = ((t_run - t_lock).as_secs_f32(), t_run.elapsed().as_secs_f32());
                     JITTER[1].fetch_max((t_run - t_lock).as_micros() as u64, Ordering::Relaxed);
                     JITTER[2].fetch_max(t_run.elapsed().as_micros() as u64, Ordering::Relaxed);
                     frames += 1;
@@ -266,7 +277,8 @@ fn worker(
                     src = None;
                     thread::sleep(std::time::Duration::from_millis(300));
                 }
-            },
+                }
+            }
             None => {
                 rerun_if_due(&fx, &ui);
                 thread::sleep(std::time::Duration::from_millis(30))
@@ -279,7 +291,7 @@ fn worker(
 /// when settings changed or something animates on it (~30×/s at most).
 fn rerun_if_due(fx: &Mutex<Fx>, ui: &egui::Context) {
     let mut fx = fx.lock().unwrap();
-    let animating = fx.frozen || !fx.anims.is_empty() || fx.overlays.iter().any(|o| o.on && (o.frames.len() > 1 || o.video.is_some()));
+    let animating = fx.frozen || !fx.anims.is_empty() || fx.word.is_some() || fx.tools.active() || fx.overlays.iter().any(|o| o.on && (o.frames.len() > 1 || o.video.is_some()));
     if (fx.dirty || animating) && fx.last_run.elapsed() >= std::time::Duration::from_millis(33) {
         fx.run(ui, None);
     }
@@ -1010,6 +1022,9 @@ enum CatDialog {
 /// Whole-picture effects, opened as pages inside the Effects tab.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum FxPage {
+    Class,
+    Opposites,
+    Festive,
     Weather,
     Animated,
     Distortion,
@@ -1020,6 +1035,9 @@ enum FxPage {
 impl FxPage {
     fn title(self) -> &'static str {
         match self {
+            FxPage::Class => "Timer, dice, stars",
+            FxPage::Opposites => "Opposites",
+            FxPage::Festive => "Christmas & New Year",
             FxPage::Weather => "Weather",
             FxPage::Animated => "Animated",
             FxPage::Distortion => "Distortions",
@@ -1033,6 +1051,7 @@ impl FxPage {
 /// vignette, blur).
 fn picture_fx_count(fx: &Fx) -> usize {
     fx.anims.len()
+        + matches!(fx.opposite, Some((i, j)) if matches!(OPPOSITES[i][j].2, Side::Warp(WarpKind::None))) as usize
         + (fx.warp.kind != WarpKind::None) as usize
         + (fx.look != Look::None) as usize
         + (fx.filter != Filter::None) as usize
@@ -1041,6 +1060,7 @@ fn picture_fx_count(fx: &Fx) -> usize {
 }
 
 fn picture_fx_off(fx: &mut Fx) {
+    fx.set_opposite(None);
     fx.anims.clear();
     fx.warp.kind = WarpKind::None;
     fx.look = Look::None;
@@ -1049,14 +1069,138 @@ fn picture_fx_off(fx: &mut Fx) {
     fx.blur_on = false;
 }
 
+/// Timer / dice / stars, the opposite's word and the name banner, on top of everything.
+fn draw_signs(tools: &mut classtools::Tools, word: &mut Option<banner::Live>, name: &mut Option<banner::Live>, frame: &mut [u8], w: u32, h: u32) {
+    tools.draw(frame, w, h);
+    for b in [word, name] {
+        if b.as_mut().is_some_and(|b| !b.draw(frame, w, h)) {
+            *b = None;
+        }
+    }
+}
+
+/// What one side of a pair of opposites puts on the picture.
+#[derive(Clone, Copy)]
+enum Side {
+    Warp(WarpKind),
+    Anim(AnimKind),
+}
+
+/// Pairs of opposites: (word, Chinese, effect) twice.
+const OPPOSITES: [[(&str, &str, Side); 2]; 8] = [
+    [("Big", "大", Side::Warp(WarpKind::Big)), ("Small", "小", Side::Warp(WarpKind::Small))],
+    [("Big head", "大头", Side::Warp(WarpKind::BigHead)), ("Small head", "小头", Side::Warp(WarpKind::SmallHead))],
+    [("Tall", "高", Side::Warp(WarpKind::Tall)), ("Short", "矮", Side::Warp(WarpKind::Wide))],
+    [("Hot", "热", Side::Anim(AnimKind::HotDay)), ("Cold", "冷", Side::Anim(AnimKind::Frost))],
+    [("Day", "白天", Side::Anim(AnimKind::Sunshine)), ("Night", "夜晚", Side::Anim(AnimKind::Night))],
+    [("Light", "亮", Side::Anim(AnimKind::Bright)), ("Dark", "暗", Side::Anim(AnimKind::Flashlight))],
+    [("Fast", "快", Side::Anim(AnimKind::Speed)), ("Slow", "慢", Side::Anim(AnimKind::SlowMotion))],
+    [("One", "一个", Side::Warp(WarpKind::None)), ("Many", "很多", Side::Warp(WarpKind::Four))],
+];
+
+/// The Opposites page: two buttons a pair, one side on at a time.
+fn opposites_ui(ui: &mut egui::Ui, fx: &mut Fx) {
+    theme::card(ui, |ui| {
+        for (i, pair) in OPPOSITES.iter().enumerate() {
+            ui.columns(2, |c| {
+                for (j, side) in pair.iter().enumerate() {
+                    let on = fx.opposite == Some((i, j));
+                    let b = egui::Button::new(egui::RichText::new(side.0).size(15.0)).selected(on).min_size(egui::vec2(0.0, 30.0));
+                    if c[j].add_sized([c[j].available_width(), 30.0], b).clicked() {
+                        fx.set_opposite(if on { None } else { Some((i, j)) });
+                    }
+                }
+            });
+        }
+        ui.add_space(4.0);
+        if ui.checkbox(&mut fx.opposite_words, "Show the word on the picture").changed() {
+            fx.show_opposite_word();
+        }
+    });
+    ui.label(egui::RichText::new("Click one side, then the other. Click it again to turn it off. Big and the heads follow your face.").small().color(theme::text_dim()));
+}
+
+/// The timer, dice and reward stars page.
+fn class_tools_ui(ui: &mut egui::Ui, tools: &mut classtools::Tools) {
+    theme::section(ui, "Timer");
+    theme::card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (label, secs) in [("10 s", 10), ("30 s", 30), ("1 min", 60), ("2 min", 120), ("3 min", 180), ("5 min", 300), ("10 min", 600)] {
+                if ui.button(label).clicked() {
+                    tools.timer = Some(classtools::Timer::start(secs));
+                }
+            }
+            if ui.button("Stopwatch").clicked() {
+                tools.timer = Some(classtools::Timer::start(0));
+            }
+        });
+        if let Some(t) = &mut tools.timer {
+            ui.add_space(4.0);
+            let mut close = false;
+            ui.horizontal(|ui| {
+                if ui.button(if t.is_running() { "Pause" } else { "Continue" }).clicked() {
+                    t.pause_or_go();
+                }
+                close = ui.button("Hide").clicked();
+            });
+            if close {
+                tools.timer = None;
+            }
+        }
+    });
+    theme::section(ui, "Dice");
+    theme::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            if ui.add(egui::Button::new(egui::RichText::new("🎲 Roll").strong().size(15.0)).fill(theme::accent_dim())).clicked() {
+                tools.roll();
+            }
+            ui.selectable_value(&mut tools.dice_count, 1, "One");
+            ui.selectable_value(&mut tools.dice_count, 2, "Two");
+            if tools.dice.is_some() && ui.button("Hide").clicked() {
+                tools.dice = None;
+            }
+        });
+    });
+    theme::section(ui, "Reward stars");
+    theme::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            if ui.add(egui::Button::new(egui::RichText::new("⭐ Give a star").strong().size(15.0)).fill(theme::accent_dim())).clicked() {
+                tools.give_star();
+            }
+            if ui.button("Take one back").clicked() {
+                tools.take_star();
+            }
+            if ui.button("Start over").clicked() {
+                tools.stars = 0;
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut tools.stars_on, "Show");
+            for n in [3, 5, 10] {
+                if ui.selectable_label(tools.goal == n, format!("{n} stars")).clicked() {
+                    tools.goal = n;
+                    tools.stars = tools.stars.min(n);
+                }
+            }
+        });
+    });
+    ui.label(egui::RichText::new("They read normally for the class with Mirror on too.").small().color(theme::text_dim()));
+}
+
 /// One whole-picture effects page (Effects tab).
 fn picture_fx_ui(ui: &mut egui::Ui, fx: &mut Fx, page: FxPage, have_face_models: bool) {
     match page {
-        FxPage::Weather | FxPage::Animated => {
-            let weather = page == FxPage::Weather;
+        FxPage::Class => class_tools_ui(ui, &mut fx.tools),
+        FxPage::Opposites => opposites_ui(ui, fx),
+        FxPage::Festive | FxPage::Weather | FxPage::Animated => {
+            let here = |k: &AnimKind| match page {
+                FxPage::Festive => k.is_festive(),
+                FxPage::Weather => k.is_weather(),
+                _ => !k.is_weather() && !k.is_festive(),
+            };
             theme::card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    for k in AnimKind::ALL.into_iter().filter(|k| k.is_weather() == weather) {
+                    for k in AnimKind::ALL.into_iter().filter(here) {
                         let on = fx.anims.iter().any(|a| a.kind == k);
                         if ui.selectable_label(on, k.name()).on_hover_text("Click to turn on / off (several can run together)").clicked() {
                             if on {
@@ -1089,7 +1233,9 @@ fn picture_fx_ui(ui: &mut egui::Ui, fx: &mut Fx, page: FxPage, have_face_models:
                         ui.add(egui::Slider::new(&mut fx.warp.strength, 0.0..=1.0).text("Strength"));
                     }
                     if fx.warp.kind.has_center() {
-                        ui.add(egui::Slider::new(&mut fx.warp.radius, 0.08..=0.8).text("Size"));
+                        if fx.warp.kind.local() {
+                            ui.add(egui::Slider::new(&mut fx.warp.radius, 0.08..=0.8).text("Size"));
+                        }
                         if have_face_models {
                             ui.checkbox(&mut fx.warp_follow_face, "Follow my face");
                         } else {
@@ -1295,6 +1441,14 @@ struct Fx {
     maker_preview: Option<Overlay>,
     /// The name banner on the picture (animating in / shown / animating out).
     banner: Option<banner::Live>,
+    /// The word of the opposite that is on ("Big"), drawn like a name banner.
+    word: Option<banner::Live>,
+    opposite: Option<(usize, usize)>,
+    opposite_words: bool,
+    /// Timer, dice, reward stars.
+    tools: classtools::Tools,
+    /// Zooming in on the face: its center, following slowly so the picture stays calm.
+    zoom_at: Option<[f32; 2]>,
     chain: Option<EffectChain>,
     chain_sig: (bool, bool, bool, u32, u32),
     vcam: vcam::Output,
@@ -1373,6 +1527,11 @@ impl Fx {
             overlays: Vec::new(),
             maker_preview: None,
             banner: None,
+            word: None,
+            opposite: None,
+            opposite_words: true,
+            tools: Default::default(),
+            zoom_at: None,
             chain: None,
             chain_sig: (false, false, false, 0, 0),
             vcam: vcam::Output::new(),
@@ -1463,6 +1622,62 @@ impl Fx {
         self.perf.3 += t_preview.elapsed().as_secs_f64();
     }
 
+    /// Turn one side of a pair of opposites on (and the one before it off).
+    fn set_opposite(&mut self, new: Option<(usize, usize)>) {
+        if let Some((i, j)) = self.opposite.take() {
+            match OPPOSITES[i][j].2 {
+                Side::Warp(k) if self.warp.kind == k => self.warp.kind = WarpKind::None,
+                Side::Anim(k) => self.anims.retain(|a| a.kind != k),
+                _ => {}
+            }
+        }
+        if let Some((i, j)) = new {
+            match OPPOSITES[i][j].2 {
+                Side::Warp(kind) => {
+                    self.warp = Warp { kind, strength: 0.8, ..Warp::default() };
+                    self.warp_follow_face = true;
+                }
+                Side::Anim(k) => {
+                    self.anims.retain(|a| a.kind != k);
+                    self.anims.push(ovc_effects::anim::Anim::new(k));
+                }
+            }
+        }
+        self.opposite = new;
+        self.show_opposite_word();
+    }
+
+    /// Put the word of the current opposite on the picture, or take it off.
+    fn show_opposite_word(&mut self) {
+        match self.opposite.filter(|_| self.opposite_words) {
+            Some((i, j)) => {
+                let (word, zh, _) = OPPOSITES[i][j];
+                let def = banner::BannerDef {
+                    title: word.into(),
+                    subtitle: zh.into(),
+                    style: banner::Style::Candy,
+                    color: if j == 0 { 3 } else { 0 },
+                    icon: String::new(),
+                    // Beside the tiny picture, not over it.
+                    place: if word == "Small" { banner::Place::Left } else { banner::Place::Center },
+                    stay: 0,
+                    size: 0.24,
+                };
+                self.word = Some(banner::Live::new(def, None));
+            }
+            None => {
+                if let Some(b) = &mut self.word {
+                    b.hide();
+                }
+            }
+        }
+    }
+
+    /// Something with lettering or numbers is on: drawn after mirroring, never flipped.
+    fn signs_on(&self) -> bool {
+        self.banner.is_some() || self.word.is_some() || self.tools.active()
+    }
+
     /// Color grade is on by default but a no-op at its neutral settings.
     fn cg_active(&self) -> bool {
         self.cg_on && !self.cg.is_identity()
@@ -1539,7 +1754,7 @@ impl Fx {
         self.rebuild_chain_if_needed();
         let uniforms: Vec<Vec<u8>> = self.enabled().iter().map(|e| e.uniform_bytes()).collect();
         let (w, h) = (self.w, self.h);
-        let overlays_on = self.overlays.iter().any(|o| o.on) || self.maker_preview.is_some() || self.banner.is_some();
+        let overlays_on = self.overlays.iter().any(|o| o.on) || self.maker_preview.is_some() || self.signs_on();
         let raw = self.lms_src.as_ref().and_then(|l| l.lock().unwrap().clone());
         // Smooth landmark jitter (masks shimmer otherwise), but jump straight to big moves
         // so masks never lag behind a turning head.
@@ -1621,14 +1836,40 @@ impl Fx {
 
         // 2. Distortion (reads one buffer, writes the other). Bulge/pinch/swirl can
         //    follow the face: centered on the nose tip, sized to the face width.
+        if self.warp.kind != WarpKind::Big {
+            self.zoom_at = None;
+        }
         if self.warp.is_active() {
             let mut warp = self.warp;
+            self.warp_r.eyes = None;
             if warp.kind.has_center() && self.warp_follow_face {
                 if let Some(l) = landmarks.as_ref().filter(|l| l.len() >= 68) {
-                    warp.cx = l[30][0];
-                    warp.cy = l[30][1];
-                    let face_w = ((l[16][0] - l[0][0]) * w as f32).abs() / h as f32;
-                    warp.radius = (face_w * 0.55 * self.warp.radius / 0.35).clamp(0.05, 1.0);
+                    let aspect = w as f32 / h as f32;
+                    let mean = |r: std::ops::Range<usize>| {
+                        let n = r.len() as f32;
+                        l[r].iter().fold([0.0f32; 2], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n])
+                    };
+                    let face_w = ((l[16][0] - l[0][0]) * aspect).abs();
+                    let (at, size) = match warp.kind {
+                        // The whole head: a little above the nose, hair and chin included.
+                        WarpKind::BigHead | WarpKind::SmallHead => ([l[30][0], l[30][1] - face_w * 0.12], face_w * 1.1),
+                        WarpKind::BigMouth => (mean(48..68), ((l[54][0] - l[48][0]) * aspect).abs() * 1.25),
+                        WarpKind::BigEyes => {
+                            let (a, b) = (mean(36..42), mean(42..48));
+                            self.warp_r.eyes = Some([a, b]);
+                            // As big as fits without the two circles meeting.
+                            (a, (((b[0] - a[0]) * aspect).powi(2) + (b[1] - a[1]).powi(2)).sqrt() * 0.49)
+                        }
+                        WarpKind::Big => {
+                            let z = self.zoom_at.get_or_insert(l[30]);
+                            z[0] += (l[30][0] - z[0]) * 0.12;
+                            z[1] += (l[30][1] - z[1]) * 0.12;
+                            (*z, warp.radius)
+                        }
+                        _ => (l[30], face_w * 0.55),
+                    };
+                    [warp.cx, warp.cy] = at;
+                    warp.radius = (size * self.warp.radius / 0.35).clamp(0.05, 1.0);
                 }
             }
             let src: &[u8] = if use_work { &self.work } else { base };
@@ -1667,7 +1908,7 @@ impl Fx {
         let readable = (preview_due || mirror_out)
             && self.mirror
             && use_work
-            && (self.banner.is_some() || self.overlays.iter().any(|o| o.on && !o.follows_face()));
+            && (self.signs_on() || self.overlays.iter().any(|o| o.on && !o.follows_face()));
         if readable {
             self.under.clear();
             self.under.extend_from_slice(&self.work);
@@ -1711,12 +1952,11 @@ impl Fx {
             }
             _ => 0.0,
         };
-        if let Some(b) = &mut self.banner {
+        self.tools.inset_x = inset;
+        for b in [&mut self.word, &mut self.banner].into_iter().flatten() {
             b.inset_x = inset;
-            if !b.draw(&mut self.work, w, h) {
-                self.banner = None;
-            }
         }
+        draw_signs(&mut self.tools, &mut self.word, &mut self.banner, &mut self.work, w, h);
         let rgba: &[u8] = if use_work { &self.work } else { base };
         // Testing aid: OVC_DUMP=<dir> saves every 15th composited frame (virtual background
         // tuning on a recorded clip).
@@ -1744,9 +1984,7 @@ impl Fx {
                 for ov in self.overlays.iter().filter(|o| o.on && !o.follows_face()) {
                     ov.blit_mirrored(&mut self.mview, w, h);
                 }
-                if let Some(b) = &mut self.banner {
-                    b.draw(&mut self.mview, w, h);
-                }
+                draw_signs(&mut self.tools, &mut self.word, &mut self.banner, &mut self.mview, w, h);
             }
             mview_ok = true;
         }
@@ -2042,9 +2280,9 @@ impl Studio {
         if std::env::var_os("OVC_CAMCTL").is_some() {
             s.tab = Tab::Adjust;
         }
-        // Testing aid: OVC_FX_PAGE=weather|animated|distortion|look|filter opens that page.
+        // Testing aid: OVC_FX_PAGE=class|opposites|festive|weather|animated|distortion|look|filter opens that page.
         s.fx_page = std::env::var("OVC_FX_PAGE").ok().and_then(|p| {
-            [FxPage::Weather, FxPage::Animated, FxPage::Distortion, FxPage::Look, FxPage::Filter]
+            [FxPage::Class, FxPage::Opposites, FxPage::Festive, FxPage::Weather, FxPage::Animated, FxPage::Distortion, FxPage::Look, FxPage::Filter]
                 .into_iter()
                 .find(|f| format!("{f:?}").eq_ignore_ascii_case(&p))
         });
@@ -3755,10 +3993,19 @@ impl Studio {
                                         theme::section(ui, "MarkCam effects");
                                         ui.scope(|ui| {
                                             ui.spacing_mut().item_spacing.y = 0.0;
+                                            if theme::list_row(ui, "Timer, dice, stars", 3).clicked() {
+                                                self.fx_page = Some(FxPage::Class);
+                                            }
+                                            if theme::list_row(ui, "Opposites (Big / Small, Hot / Cold…)", OPPOSITES.len()).clicked() {
+                                                self.fx_page = Some(FxPage::Opposites);
+                                            }
+                                            if theme::list_row(ui, "Christmas & New Year", AnimKind::ALL.iter().filter(|k| k.is_festive()).count()).clicked() {
+                                                self.fx_page = Some(FxPage::Festive);
+                                            }
                                             if theme::list_row(ui, "Weather (Rain, Snow, Storm, Sun…)", AnimKind::ALL.iter().filter(|k| k.is_weather()).count()).clicked() {
                                                 self.fx_page = Some(FxPage::Weather);
                                             }
-                                            if theme::list_row(ui, "Animated (Fire, Matrix, Stars…)", AnimKind::ALL.iter().filter(|k| !k.is_weather()).count()).clicked() {
+                                            if theme::list_row(ui, "Animated (Fire, Matrix, Stars…)", AnimKind::ALL.iter().filter(|k| !k.is_weather() && !k.is_festive()).count()).clicked() {
                                                 self.fx_page = Some(FxPage::Animated);
                                             }
                                             if theme::list_row(ui, "Distortions", WarpKind::ALL.len() - 1).clicked() {
@@ -6067,6 +6314,7 @@ fn main() -> eframe::Result<()> {
     }) {
         viewport = viewport.with_inner_size([w, h]);
     }
+    crashlog::picture_thread();
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()

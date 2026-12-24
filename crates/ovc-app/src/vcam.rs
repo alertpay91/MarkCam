@@ -116,7 +116,9 @@ impl Pacer {
             .name("vcam-pacer".into())
             .spawn({
                 let sh = sh.clone();
-                move || loop {
+                move || {
+                    crate::crashlog::picture_thread();
+                    loop {
                     let (due, buf) = {
                         let mut st = sh.st.lock().unwrap();
                         while st.frames.is_empty() && !sh.stop.load(Ordering::SeqCst) {
@@ -135,6 +137,7 @@ impl Pacer {
                         let _ = c.submit_bytes(&buf, 0);
                     }
                     sh.st.lock().unwrap().spare.push(buf);
+                    }
                 }
             })
             .ok();
