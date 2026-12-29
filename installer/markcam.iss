@@ -68,7 +68,7 @@ Source: "{#Stage}\onnxruntime.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\onnxruntime_providers_shared.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\DirectML.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
-Source: "{#Stage}\backgrounds\*"; DestDir: "{app}\backgrounds"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#Stage}\backgrounds\*"; DestDir: "{app}\backgrounds"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
 [Icons]
 Name: "{autoprograms}\MarkCam"; Filename: "{app}\MarkCam.exe"

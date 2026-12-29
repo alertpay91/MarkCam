@@ -31,6 +31,7 @@ mod classtools;
 mod crashlog;
 mod boost;
 mod maker;
+mod nametag;
 mod ipcam;
 mod link;
 mod screen;
@@ -373,7 +374,9 @@ const FACE_UNIT_PER_IPD: f32 = 0.84;
 
 /// A PNG / JPG / (animated) GIF as an effect layer.
 fn overlay_from_file(path: &Path) -> anyhow::Result<Overlay> {
-    let mut ov = overlay_from_effect(ovc_mcam::load_image_effect(path)?);
+    let mut e = ovc_mcam::load_image_effect(path)?;
+    nametag::write(path, &mut e.frames);
+    let mut ov = overlay_from_effect(e);
     ov.source = Some(settings::LayerSource::Image(path.to_path_buf()));
     ov.thumb_key = Some(path.to_string_lossy().into_owned());
     Ok(ov)
@@ -1307,10 +1310,12 @@ impl Tab {
     }
 }
 
-/// One effect in the browser grid: thumbnail, name, and a GIF/FACE badge. Clicking adds it.
-fn effect_tile(ui: &mut egui::Ui, thumbs: &mut library::Thumbs, item: &library::Item, w: f32, supported: bool, on: bool) -> egui::Response {
+/// One effect in the browser grid: thumbnail, name, a GIF/FACE badge and a heart. Returns the
+/// tile (a click: on / off the picture) and whether the heart was clicked.
+fn effect_tile(ui: &mut egui::Ui, thumbs: &mut library::Thumbs, item: &library::Item, w: f32, supported: bool, on: bool, fav: bool) -> (egui::Response, bool) {
     let img_h = w * 0.72;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, img_h + 24.0), egui::Sense::click());
+    let heart = theme::tile_heart(ui, rect, &resp);
     if ui.is_rect_visible(rect) {
         let hovered = resp.hovered() && supported;
         let painter = ui.painter();
@@ -1353,16 +1358,14 @@ fn effect_tile(ui: &mut egui::Ui, thumbs: &mut library::Thumbs, item: &library::
             painter.rect_filled(r, 4.0, col.gamma_multiply(0.85));
             painter.text(r.center(), egui::Align2::CENTER_CENTER, txt, egui::FontId::proportional(9.5), egui::Color32::BLACK);
         }
-        if on {
-            theme::check_mark(painter, rect.right_top() + egui::vec2(-14.0, 14.0));
-        }
+        theme::draw_tile_heart(painter, &heart, resp.hovered(), fav);
     }
     let tip = match (supported, item.kind()) {
         (false, ovc_mcam::Kind::FaceMask) => format!("{} — download the face models in Setup first", item.name()),
         (false, _) => format!("{} — not supported yet", item.name()),
         (true, _) => format!("{} · {}\nClick to turn {}", item.name(), item.category, if on { "off" } else { "on" }),
     };
-    resp.on_hover_text(tip)
+    (resp.on_hover_text(tip), heart.clicked())
 }
 
 const FALLBACK_RES: [(u32, u32); 3] = [(1920, 1080), (1280, 720), (640, 480)];
@@ -2063,9 +2066,16 @@ struct Studio {
     ip_cameras: Vec<String>,
     /// Effects tab: a whole-picture effects page open (weather, looks…).
     fx_page: Option<FxPage>,
-    /// Whole-picture effects turned off in "Active effects", ready to come back.
-    off_fx: Vec<active::PicFx>,
-    /// The timer turned off there, and whether it was running.
+    /// Effects tab: the Favorites view is open.
+    favorites: bool,
+    /// The whole-picture effects in "Active effects", in order; true = hidden with the eye.
+    pics: Vec<(active::PicFx, bool)>,
+    /// What "Hide all" hid: how many placed effects there were, which were on, and the
+    /// whole-picture ones.
+    hid_all: Option<(usize, Vec<usize>, Vec<active::PicFx>)>,
+    /// How effects taken off the picture were placed (by thumbnail key).
+    placed: std::collections::HashMap<String, active::Placement>,
+    /// The timer hidden there, and whether it was running.
     off_timer: Option<(classtools::Timer, bool)>,
     /// Adjust tab, camera settings: the camera last opened (key; `None` = none) and when.
     camctl_tried: Option<String>,
@@ -2154,6 +2164,10 @@ struct Studio {
     fetch: maker::Fetcher,
     banners: Vec<banner::BannerDef>,
     banner_sel: usize,
+    /// The user's name for the effects "With your name", and when it was last typed in (they
+    /// are drawn again once the typing stops).
+    my_name: String,
+    name_typed: Option<std::time::Instant>,
     banner_previews: std::collections::HashMap<String, Option<egui::TextureHandle>>,
     /// Show the banner as soon as its icon has downloaded.
     banner_pending: bool,
@@ -2212,7 +2226,10 @@ impl Studio {
             pending_ipcam: None,
             ip_cameras: Vec::new(),
             fx_page: None,
-            off_fx: Vec::new(),
+            favorites: std::env::var_os("OVC_TEST_FAVORITES").is_some(),
+            pics: Vec::new(),
+            hid_all: None,
+            placed: Default::default(),
             off_timer: None,
             camctl_tried: None,
             camctl_opened: std::time::Instant::now(),
@@ -2266,6 +2283,8 @@ impl Studio {
             fetch: maker::Fetcher::default(),
             banners: vec![banner::BannerDef::default()],
             banner_sel: 0,
+            my_name: String::new(),
+            name_typed: None,
             banner_previews: std::collections::HashMap::new(),
             banner_pending: false,
             banner_wait: std::time::Instant::now(),
@@ -2386,6 +2405,7 @@ impl Studio {
             strength: c.warp_strength,
         };
         fx.warp_follow_face = c.warp_follow_face;
+        self.pics = c.hidden_fx.iter().filter_map(|s| active::PicFx::from_id(s)).map(|p| (p, true)).collect();
         fx.anims = c.anims.iter().filter_map(|s| AnimKind::from_id(s)).map(ovc_effects::anim::Anim::new).collect();
         fx.anim_amount = c.anim_amount;
         self.audio_route = c.audio_route;
@@ -2417,6 +2437,12 @@ impl Studio {
             self.banners = c.banners.clone();
             self.banner_sel = c.banner_sel.min(self.banners.len() - 1);
         }
+        self.my_name = c.my_name.clone();
+        // Someone who made their own name banner has already told us their name.
+        if self.my_name.is_empty() && self.banners[self.banner_sel] != banner::BannerDef::default() {
+            self.my_name = self.banners[self.banner_sel].title.trim().to_string();
+        }
+        nametag::set(&self.my_name);
         self.category = c.category.clone();
         self.bg_preview_fps = c.preview_fps_behind;
         self.theme_id = c.theme.clone();
@@ -2861,6 +2887,7 @@ impl Studio {
             warp_follow_face: fx.warp_follow_face,
             anims: fx.anims.iter().map(|a| a.kind.id().to_string()).collect(),
             anim_amount: fx.anim_amount,
+            hidden_fx: self.hidden_pics(),
             audio_route: self.audio_route,
             audio_mic: self.audio_mic.clone(),
             mic_gain: audio::Controls::get(&self.audio_ctl.mic_gain),
@@ -2909,6 +2936,7 @@ impl Studio {
             key_ai: fx.vbg.key_ai,
             banners: self.banners.clone(),
             banner_sel: self.banner_sel,
+            my_name: self.my_name.clone(),
         }
     }
 
@@ -3188,7 +3216,8 @@ impl Perf {
 
 impl eframe::App for Studio {
     /// Testing aid: OVC_TEST_CLICKS="x,y;x,y" (points; "r" before one: right button) clicks
-    /// there one after another, before OVC_SCREENSHOT takes its picture.
+    /// there one after another, before OVC_SCREENSHOT takes its picture. OVC_TEST_TYPE is
+    /// typed after the last click.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         if self.test_clicks.is_empty() || self.last_processed < 60 {
             return;
@@ -3203,7 +3232,8 @@ impl eframe::App for Studio {
             1..=5 => raw.events.push(egui::Event::PointerMoved(pos)),
             6 => raw.events.push(button(true)),
             7 => raw.events.push(button(false)),
-            30 => {
+            12 if self.test_clicks.len() == 1 => raw.events.extend(std::env::var("OVC_TEST_TYPE").ok().map(egui::Event::Text)),
+            60 => {
                 self.test_wait = 0;
                 self.test_clicks.remove(0);
             }
@@ -3292,6 +3322,8 @@ impl Studio {
             fx.preview_needed = true;
         }
         fx.mirror = self.mirror;
+        fx.vbg.set_mirrored(self.mirror);
+        self.name_tick(fx, ctx);
         let clip = matches!(self.current, Spec::Media(_) | Spec::Link(..));
         if fx.clip != clip {
             fx.clip = clip;
@@ -3755,7 +3787,7 @@ impl Studio {
                 match self.tab {
                     Tab::Banner => self.banner_panel(ui, ctx, fx),
                     Tab::Effects => {
-                        // Below: what is on (and what was turned off); above it: what to choose from.
+                        // Below: what is on the picture; above it: what to choose from.
                         self.active_panel(ui, ctx, fx);
                         // The rest takes the space above that (it scrolls there instead of
                         // running under it).
@@ -3794,6 +3826,24 @@ impl Studio {
                             ui.add_space(4.0);
 
                             let query = self.query.trim().to_string();
+                            if query.is_empty() {
+                                ui.horizontal(|ui| {
+                                    let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+                                    if ui.add_sized([w, 30.0], egui::SelectableLabel::new(!self.favorites, "All effects")).clicked() {
+                                        self.favorites = false;
+                                    }
+                                    let r = ui.add_sized([w, 30.0], egui::SelectableLabel::new(self.favorites, "      Favorites"));
+                                    theme::heart_icon(ui.painter(), r.rect.center() - egui::vec2(38.0, 0.0), 6.5, theme::error(), true);
+                                    if r.clicked() {
+                                        self.favorites = true;
+                                    }
+                                });
+                                ui.add_space(4.0);
+                                if self.favorites {
+                                    self.favorites_ui(ui, ctx, fx, have_face_models, &mut add_items);
+                                    return;
+                                }
+                            }
                             let shown: Option<(String, Vec<library::Item>)> = if !query.is_empty() {
                                 let r = self.lib.search(&query);
                                 Some((format!("{} results for “{query}”", r.len()), r))
@@ -3848,6 +3898,10 @@ impl Studio {
                                                 .color(theme::text_dim()),
                                         );
                                     }
+                                    if items.iter().any(|i| nametag::has(&i.r.file)) && query.is_empty() {
+                                        ui.add_space(4.0);
+                                        self.name_field(ui);
+                                    }
                                     // Where effects can be moved: your categories first, then the rest.
                                     let mut move_targets: Vec<String> = self.lib.user_categories().to_vec();
                                     let others: Vec<String> = self.lib.categories().iter().map(|(c, _)| c.clone()).collect();
@@ -3868,11 +3922,14 @@ impl Studio {
                                                     };
                                                     let moved = self.lib.is_moved(it);
                                                     let here = self.lib.category_of(it).to_string();
-                                                    let resp = effect_tile(ui, &mut self.thumbs, it, tile, ok, active::layer_on(fx, &it.key));
+                                                    let (resp, heart) = effect_tile(ui, &mut self.thumbs, it, tile, ok, active::layer_on(fx, &it.key), self.lib.is_favorite(&it.org_key));
+                                                    if heart {
+                                                        self.lib.toggle_favorite(&it.org_key);
+                                                    }
                                                     if resp.clicked() {
                                                         if ok {
-                                                            // On the picture (or waiting, turned off): on / off. Else add it.
-                                                            if !active::toggle_layers(fx, &it.key, &mut self.selected) {
+                                                            // On the picture: off (hidden: shown). Else add it.
+                                                            if !self.click_effect(fx, &it.key) {
                                                                 add_items.push(it.clone());
                                                             }
                                                         } else if it.kind() == ovc_mcam::Kind::FaceMask {
@@ -4210,6 +4267,9 @@ impl Studio {
                             for g in groups {
                                 ui.add_space(6.0);
                                 theme::section(ui, g);
+                                if g == "With your name" {
+                                    self.name_field(ui);
+                                }
                                 ui.horizontal_wrapped(|ui| {
                                     for (_, p) in files.iter().filter(|(gg, _)| *gg == g) {
                                         let key = format!("bgfile:{}", p.display());
@@ -5503,8 +5563,9 @@ impl Studio {
                 Ok(e) if matches!(e.kind, ovc_mcam::Kind::FaceMask) && self.face_models.is_none() => {
                     self.load_err = Some("face masks need the face models — see Setup".into());
                 }
-                Ok(e) => {
+                Ok(mut e) => {
                     self.load_err = None;
+                    nametag::write(&item.r.file, &mut e.frames);
                     let mut ov = overlay_from_effect(e);
                     ov.source = Some(layer_source(&item.r));
                     ov.thumb_key = Some(item.key.clone());
@@ -5515,7 +5576,13 @@ impl Studio {
         }
         let mut fx_guard = fx_arc.lock().unwrap();
         let fx: &mut Fx = &mut fx_guard;
-        for ov in new_layers {
+        for mut ov in new_layers {
+            // Taken off before: back where it was. (One more of the same starts in the middle.)
+            if let Some(k) = ov.thumb_key.as_deref().filter(|k| !fx.overlays.iter().any(|o| o.thumb_key.as_deref() == Some(k))) {
+                if let Some(p) = self.placed.remove(k) {
+                    p.put(&mut ov);
+                }
+            }
             fx.overlays.push(ov);
             self.selected = Some(fx.overlays.len() - 1);
         }
@@ -5872,6 +5939,45 @@ impl Studio {
 }
 // ── Name banners ───────────────────────────────────────────────────────────────────────
 impl Studio {
+    /// Where the user writes their name for the effects "With your name".
+    fn name_field(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Your name");
+            let r = ui.add(egui::TextEdit::singleline(&mut self.my_name).hint_text("Teacher Anna").desired_width(ui.available_width()).char_limit(40));
+            if r.changed() {
+                self.name_typed = Some(std::time::Instant::now());
+            }
+        });
+        ui.label(egui::RichText::new("It is written on all of these. Type it the way your students call you.").small().color(theme::text_dim()));
+    }
+
+    /// Half a second after the last key: write the new name on what shows it.
+    fn name_tick(&mut self, fx: &mut Fx, ctx: &egui::Context) {
+        let Some(t) = self.name_typed else { return };
+        let wait = std::time::Duration::from_millis(500);
+        if t.elapsed() < wait {
+            ctx.request_repaint_after(wait - t.elapsed());
+            return;
+        }
+        self.name_typed = None;
+        nametag::set(&self.my_name);
+        self.thumbs.forget_named();
+        fx.vbg.reload_named();
+        for ov in &mut fx.overlays {
+            let Some(settings::LayerSource::Image(p)) = &ov.source else { continue };
+            if !nametag::has(p) {
+                continue;
+            }
+            if let Ok(new) = overlay_from_file(p) {
+                ov.frames = new.frames;
+                ov.cur = 0;
+                ov.cache_key = (usize::MAX, 0, 0);
+                ov.scaled_size = (0, 0);
+            }
+        }
+        fx.dirty = true;
+    }
+
     /// Show the selected banner, or hide the one on the picture.
     fn toggle_banner(&mut self, fx: &mut Fx, ctx: &egui::Context) {
         if self.banner_pending {

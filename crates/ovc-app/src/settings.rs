@@ -51,6 +51,8 @@ pub struct Settings {
     pub warp_follow_face: bool,
     /// Active animated overlays (`AnimKind::id`) and their intensity.
     pub anims: Vec<String>,
+    /// Whole-picture effects in "Active effects" hidden with the eye (`active::PicFx::id`).
+    pub hidden_fx: Vec<String>,
     pub anim_amount: f32,
 
     /// Audio: feed MarkCam Microphone (voice + video sound), which real microphone,
@@ -115,6 +117,8 @@ pub struct Settings {
     /// Saved name banners and the one last used.
     pub banners: Vec<crate::banner::BannerDef>,
     pub banner_sel: usize,
+    /// The name on the "With your name" effects (empty: the one on the name banner).
+    pub my_name: String,
 }
 
 impl Default for Settings {
@@ -150,6 +154,7 @@ impl Default for Settings {
             warp_strength: 0.6,
             warp_follow_face: true,
             anims: Vec::new(),
+            hidden_fx: Vec::new(),
             anim_amount: 0.6,
             audio_route: true,
             audio_mic: None,
@@ -183,6 +188,7 @@ impl Default for Settings {
             key_ai: true,
             banners: vec![crate::banner::BannerDef::default()],
             banner_sel: 0,
+            my_name: String::new(),
         }
     }
 }

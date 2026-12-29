@@ -62,6 +62,7 @@ if (-not $NoBuild) {
 & (Need "$art\target\release\effects-art.exe") "$root\assets" "$root\assets\out" "$data\tools\ffmpeg.exe"
 if ($LASTEXITCODE -ne 0) { throw 'rendering the effects failed' }
 Copy-Item "$root\assets\out\backgrounds" "$stage\backgrounds" -Recurse
+Copy-Item "$root\assets\named\backgrounds" "$stage\backgrounds\named" -Recurse
 Copy-Item (Need "$root\assets\EMOJI-LICENSES.txt") "$stage\licenses\"
 # Banner fonts (embedded in MarkCam.exe): their licenses.
 Copy-Item "$root\crates\ovc-app\assets\fonts\*.txt" "$stage\licenses\"
@@ -74,6 +75,8 @@ Need "$stage\drivers\vbcable\VBCABLE_Setup_x64.exe" | Out-Null
 
 # Effects library: MarkCam's own, plus this computer's "My effects" unless -Public.
 Copy-Item "$root\assets\out\effects" "$stage\effects\MarkCam" -Recurse
+# "With your name": ready pictures (tools\effects-art\named.py), MarkCam writes the name.
+Copy-Item "$root\assets\named\effects\*" "$stage\effects\MarkCam" -Recurse
 $skipped = @()
 if (-not $Public -and (Test-Path "$data\My Effects")) {
     $null = New-Item -ItemType Directory "$stage\effects\My Effects"

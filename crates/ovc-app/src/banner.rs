@@ -107,7 +107,7 @@ impl Default for BannerDef {
 pub(crate) struct Fonts {
     pub(crate) round: FontArc,
     bold: FontArc,
-    semi: FontArc,
+    pub(crate) semi: FontArc,
     comic: FontArc,
     /// Chinese / Japanese / Korean fallback from the system, if found.
     cjk: Option<FontArc>,
@@ -313,7 +313,7 @@ pub(crate) fn shadow(pm: &mut Pixmap, path: &Path, dx: f32, dy: f32, radius: f32
 }
 
 /// A glow (blurred copy) of `path` filled or stroked in `c`.
-fn glow(pm: &mut Pixmap, path: &Path, c: Color, stroke: Option<f32>, radius: f32, tf: Transform) {
+pub(crate) fn glow(pm: &mut Pixmap, path: &Path, c: Color, stroke: Option<f32>, radius: f32, tf: Transform) {
     let Some(mut s) = Pixmap::new(pm.width(), pm.height()) else { return };
     match stroke {
         Some(wd) => {

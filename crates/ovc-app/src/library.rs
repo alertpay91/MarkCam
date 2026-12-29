@@ -29,6 +29,9 @@ pub struct Organization {
     pub hidden: BTreeSet<String>,
     /// Built-in category → the name the user gave it.
     pub renamed: BTreeMap<String, String>,
+    /// Effects with a heart, in the order they got it: `org_key`s, and `fx:…` ids of
+    /// whole-picture effects.
+    pub favorites: Vec<String>,
 }
 
 fn org_path() -> PathBuf {
@@ -309,6 +312,34 @@ impl Library {
         items.iter().chain(self.imported.iter()).find(|i| i.key == key).map(|i| self.category_of(i).to_string())
     }
 
+    pub fn org_key_of(&self, key: &str) -> Option<String> {
+        let items = self.items.lock().unwrap();
+        items.iter().chain(self.imported.iter()).find(|i| i.key == key).map(|i| i.org_key.clone())
+    }
+
+    /// The effect with this `org_key`, unless it was deleted from the browser.
+    pub fn item(&self, org_key: &str) -> Option<Item> {
+        let items = self.items.lock().unwrap();
+        items.iter().chain(self.imported.iter()).find(|i| i.org_key == org_key && !self.org.hidden.contains(org_key)).cloned()
+    }
+
+    pub fn favorites(&self) -> Vec<String> {
+        self.org.favorites.clone()
+    }
+
+    pub fn is_favorite(&self, id: &str) -> bool {
+        self.org.favorites.iter().any(|f| f == id)
+    }
+
+    pub fn toggle_favorite(&mut self, id: &str) {
+        if self.is_favorite(id) {
+            self.org.favorites.retain(|f| f != id);
+        } else {
+            self.org.favorites.push(id.to_string());
+        }
+        self.changed();
+    }
+
     /// Items in one category.
     pub fn in_category(&self, cat: &str) -> Vec<Item> {
         let items = self.items.lock().unwrap();
@@ -458,6 +489,17 @@ impl Library {
     }
 }
 
+/// The thumbnail of a picture with the user's name written on it.
+fn named_thumbnail(file: &Path) -> Option<(Vec<u8>, u32, u32)> {
+    let mut f = ovc_mcam::load_image_effect(file).ok()?.frames;
+    f.truncate(1);
+    crate::nametag::write(file, &mut f);
+    let f = f.pop()?;
+    let img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_raw(f.w, f.h, f.rgba)?).thumbnail(200, 150).to_rgba8();
+    let (w, h) = img.dimensions();
+    Some((img.into_raw(), w, h))
+}
+
 /// Lazily decoded effect thumbnails as GPU textures.
 pub struct Thumbs {
     tx: Sender<(String, EffectRef)>,
@@ -472,7 +514,13 @@ impl Thumbs {
         let (res_tx, res_rx) = channel();
         std::thread::spawn(move || {
             while let Ok((key, r)) = req_rx.recv() {
-                let thumb = if crate::video::is_video_file(&r.file) { crate::video::first_frame(&r.file) } else { ovc_mcam::load_thumbnail(&r) };
+                let thumb = if crate::video::is_video_file(&r.file) {
+                    crate::video::first_frame(&r.file)
+                } else if crate::nametag::has(&r.file) {
+                    named_thumbnail(&r.file)
+                } else {
+                    ovc_mcam::load_thumbnail(&r)
+                };
                 if res_tx.send((key, thumb)).is_err() {
                     break;
                 }
@@ -500,6 +548,11 @@ impl Thumbs {
             let _ = self.tx.send((item.key.clone(), item.r.clone()));
         }
         self.tex.get(&item.key).and_then(|t| t.as_ref())
+    }
+
+    /// Drop the thumbnails with the user's name on them (the name changed).
+    pub fn forget_named(&mut self) {
+        self.tex.retain(|k, _| !crate::nametag::has(Path::new(k.strip_prefix("bgfile:").unwrap_or(k))));
     }
 
     /// Drop a cached thumbnail (the file was rewritten).

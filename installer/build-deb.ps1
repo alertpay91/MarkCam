@@ -31,7 +31,10 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 $null = New-Item -ItemType Directory $stage, "$stage\models", "$stage\effects", "$stage\licenses", "$stage\source"
 foreach ($m in 'version-RFB-320.onnx', 'facemesh_v2.onnx', 'modnet_webcam.onnx', 'rvm_mobilenetv3_fp32.onnx', 'rvm_resnet50_fp32.onnx', 'selfie_landscape.onnx') { Copy-Item (Need "$data\models\$m") "$stage\models\" }
 Copy-Item "$root\assets\out\effects" "$stage\effects\MarkCam" -Recurse
+# "With your name": ready pictures (tools\effects-art\named.py), MarkCam writes the name.
+Copy-Item "$root\assets\named\effects\*" "$stage\effects\MarkCam" -Recurse
 Copy-Item "$root\assets\out\backgrounds" "$stage\backgrounds" -Recurse
+Copy-Item "$root\assets\named\backgrounds" "$stage\backgrounds\named" -Recurse
 foreach ($l in 'MODNet-LICENSE.txt', 'RVM-LICENSE.txt') { Copy-Item (Need "$data\runtime\$l") "$stage\licenses\" }
 Copy-Item (Need "$root\assets\EMOJI-LICENSES.txt") "$stage\licenses\"
 Copy-Item "$root\crates\ovc-app\assets\fonts\*.txt" "$stage\licenses\"

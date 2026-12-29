@@ -1,0 +1,15 @@
+[
+ {
+  "text": "{name} is",
+  "box": [
+   330,
+   122,
+   690,
+   62
+  ],
+  "size": 46,
+  "color": "#04302d",
+  "align": "left",
+  "font": "semi"
+ }
+]

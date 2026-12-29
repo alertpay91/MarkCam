@@ -397,15 +397,86 @@ pub fn list_row(ui: &mut egui::Ui, label: &str, count: usize, on: usize) -> egui
     resp
 }
 
-/// A round accent badge with a tick: this effect is on.
-pub fn check_mark(p: &egui::Painter, c: egui::Pos2) {
-    p.circle_filled(c, 9.0, accent());
-    let s = Stroke::new(2.0_f32, if current().light { Color32::WHITE } else { bg() });
-    p.line_segment([c + egui::vec2(-4.0, 0.2), c + egui::vec2(-1.2, 3.0)], s);
-    p.line_segment([c + egui::vec2(-1.2, 3.0), c + egui::vec2(4.2, -3.0)], s);
+/// A heart, filled or as an outline, drawn so it never depends on font glyphs.
+pub fn heart_icon(p: &egui::Painter, c: egui::Pos2, r: f32, color: Color32, filled: bool) {
+    let pts: Vec<egui::Pos2> = (0..32)
+        .map(|i| {
+            // Half a step off: a point right on the notch or the tip would grow a spike.
+            let a = (i as f32 + 0.5) * std::f32::consts::TAU / 32.0;
+            let s = a.sin();
+            let y = 13.0 * a.cos() - 5.0 * (2.0 * a).cos() - 2.0 * (3.0 * a).cos() - (4.0 * a).cos();
+            c + egui::vec2(16.0 * s * s * s, -y - 1.5) * (r / 15.0)
+        })
+        .collect();
+    if filled {
+        let mut m = egui::Mesh::default();
+        m.colored_vertex(c, color);
+        for q in &pts {
+            m.colored_vertex(*q, color);
+        }
+        for i in 0..32 {
+            m.add_triangle(0, 1 + i, 1 + (i + 1) % 32);
+        }
+        p.add(egui::Shape::mesh(m));
+    }
+    p.add(egui::Shape::closed_line(pts, Stroke::new(1.4_f32, color)));
 }
 
-/// What an [`effect_chip`] without a picture shows, drawn so it never depends on font glyphs.
+/// An eye (open, or crossed out when `hidden`), drawn like the heart.
+fn eye_icon(p: &egui::Painter, c: egui::Pos2, r: f32, color: Color32, hidden: bool) {
+    let n = 14;
+    let arc = |sign: f32| (0..=n).map(move |i| i as f32 / n as f32).map(move |t| c + egui::vec2(sign * r * (2.0 * t - 1.0), -sign * r * 0.62 * (std::f32::consts::PI * t).sin()));
+    p.add(egui::Shape::closed_line(arc(1.0).chain(arc(-1.0)).collect(), Stroke::new(1.5_f32, color)));
+    p.circle_filled(c, r * 0.32, color);
+    if hidden {
+        p.line_segment([c + egui::vec2(-r, r * 0.85), c + egui::vec2(r, -r * 0.85)], Stroke::new(1.8_f32, color));
+    }
+}
+
+/// The heart in the top right corner of an effect tile.
+pub fn tile_heart(ui: &egui::Ui, tile: egui::Rect, resp: &egui::Response) -> egui::Response {
+    let r = egui::Rect::from_center_size(tile.right_top() + egui::vec2(-15.0, 15.0), egui::vec2(28.0, 28.0));
+    ui.interact(r, resp.id.with("heart"), egui::Sense::click()).on_hover_text("Favorite: keep it under Favorites, or take it out")
+}
+
+/// It shows on favorites, and on any tile the pointer is over.
+pub fn draw_tile_heart(p: &egui::Painter, heart: &egui::Response, hot: bool, fav: bool) {
+    if fav || hot || heart.hovered() {
+        let c = heart.rect.center();
+        p.circle_filled(c, 12.0, panel().gamma_multiply(0.85));
+        heart_icon(p, c, 7.0, if fav || heart.hovered() { error() } else { text() }, fav);
+    }
+}
+
+/// A whole-picture effect as a tile among the favorites: its icon, name and heart. Returns the
+/// tile and whether the heart was clicked.
+pub fn icon_tile(ui: &mut egui::Ui, w: f32, icon: ChipIcon, name: &str, on: bool) -> (egui::Response, bool) {
+    let img_h = w * 0.72;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, img_h + 24.0), egui::Sense::click());
+    let heart = tile_heart(ui, rect, &resp);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        p.rect_filled(rect, 8.0, if resp.hovered() { card_hover() } else { card_fill() });
+        if on || resp.hovered() {
+            p.rect_stroke(rect, 8.0, Stroke::new(if on { 2.0_f32 } else { 1.5 }, accent()));
+        }
+        chip_icon(p, egui::pos2(rect.center().x, rect.min.y + img_h * 0.55), icon, accent());
+        let g = one_line(ui, name, 11.5, w - 10.0, text());
+        p.galley(egui::pos2(rect.center().x - g.size().x / 2.0, rect.max.y - 19.0), g, text());
+        draw_tile_heart(p, &heart, resp.hovered(), true);
+    }
+    let tip = format!("{name}\nClick to turn {}", if on { "off" } else { "on" });
+    (resp.on_hover_text(tip), heart.clicked())
+}
+
+/// Text cut with … to fit.
+fn one_line(ui: &egui::Ui, s: &str, size: f32, max_width: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(s.to_string(), FontId::proportional(size), color);
+    job.wrap = egui::text::TextWrapping { max_width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    ui.fonts(|f| f.layout_job(job))
+}
+
+/// What an [`effect_row`] without a picture shows, drawn so it never depends on font glyphs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChipIcon {
     /// A placed effect (its own picture, once loaded).
@@ -450,51 +521,59 @@ fn chip_icon(p: &egui::Painter, c: egui::Pos2, icon: ChipIcon, color: Color32) {
     }
 }
 
-/// What happened on an [`effect_chip`] this frame.
-pub struct ChipClicks {
-    /// The chip itself: a click turns the effect on / off.
+/// What happened on an [`effect_row`] this frame.
+pub struct RowClicks {
+    /// The row itself (a click selects the effect).
     pub resp: egui::Response,
+    pub heart: bool,
+    pub eye: bool,
     pub remove: bool,
 }
 
-/// One effect in "Active effects": picture, name and × in a row. Off ones are only outlined.
+/// One effect in "Active effects": picture and name, then a heart, an eye and ×. Hidden ones
+/// are dimmed, with a crossed-out eye. `fav`: is it a favorite (`None`: can't be one).
 #[allow(clippy::too_many_arguments)]
-pub fn effect_chip(ui: &mut egui::Ui, id: egui::Id, w: f32, thumb: Option<(egui::TextureId, egui::Vec2)>, icon: ChipIcon, name: &str, on: bool, selected: bool) -> ChipClicks {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 40.0), egui::Sense::hover());
+pub fn effect_row(ui: &mut egui::Ui, id: egui::Id, thumb: Option<(egui::TextureId, egui::Vec2)>, icon: ChipIcon, name: &str, on: bool, selected: bool, fav: Option<bool>) -> RowClicks {
+    // Room for the scroll bar.
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width() - 6.0, 36.0), egui::Sense::hover());
     let resp = ui.interact(rect, id, egui::Sense::click());
-    let x_rect = egui::Rect::from_center_size(rect.right_center() - egui::vec2(16.0, 0.0), egui::vec2(28.0, 36.0));
-    let x = ui.interact(x_rect, id.with("x"), egui::Sense::click()).on_hover_text("Remove from this list");
-    let hot = resp.hovered() || x.hovered();
+    let button = |n: f32, what: &str, tip: &str| {
+        let r = egui::Rect::from_center_size(rect.right_center() - egui::vec2(18.0 + n * 34.0, 0.0), egui::vec2(34.0, 36.0));
+        ui.interact(r, id.with(what), egui::Sense::click()).on_hover_text(tip)
+    };
+    let x = button(0.0, "x", "Remove");
+    let eye = button(1.0, "eye", if on { "Hide" } else { "Show" });
+    let heart = fav.map(|f| button(2.0, "heart", if f { "Take out of Favorites" } else { "Add to Favorites" }));
+    let hot = resp.hovered() || x.hovered() || eye.hovered() || heart.as_ref().is_some_and(|h| h.hovered());
     let t = current();
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
-        let fill = match (on, hot) {
-            (true, false) => t.widget,
-            (true, true) => t.widget_hover,
-            (false, false) => Color32::TRANSPARENT,
-            (false, true) => t.card_hover,
-        };
-        let ring = if selected && on { Stroke::new(1.5_f32, t.accent) } else if on { Stroke::NONE } else { Stroke::new(1.0_f32, t.outline) };
-        p.rect(rect.shrink(1.0), Rounding::same(8.0), fill, ring);
-        let pic = egui::Rect::from_center_size(rect.left_center() + egui::vec2(24.0, 0.0), egui::vec2(34.0, 32.0));
+        if hot || selected {
+            p.rect_filled(rect, Rounding::same(6.0), t.card_hover);
+        }
+        let pic = egui::Rect::from_center_size(rect.left_center() + egui::vec2(22.0, 0.0), egui::vec2(32.0, 30.0));
         match thumb {
             Some((tex, size)) => {
                 let k = (pic.width() / size.x.max(1.0)).min(pic.height() / size.y.max(1.0));
-                let tint = if on || hot { Color32::WHITE } else { Color32::WHITE.gamma_multiply(0.55) };
+                let tint = if on { Color32::WHITE } else { Color32::WHITE.gamma_multiply(0.4) };
                 p.image(tex, egui::Rect::from_center_size(pic.center(), size * k), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), tint);
             }
             None => chip_icon(p, pic.center(), icon, if on { t.accent } else { t.text_dim }),
         }
-        let color = if on || hot { t.text } else { t.text_dim };
-        let mut job = egui::text::LayoutJob::simple_singleline(name.to_string(), FontId::proportional(14.0), color);
-        job.wrap = egui::text::TextWrapping { max_width: x_rect.min.x - pic.max.x - 8.0, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
-        let galley = ui.fonts(|f| f.layout_job(job));
-        p.galley(egui::pos2(pic.max.x + 7.0, rect.center().y - galley.size().y / 2.0), galley, color);
-        let (c, d) = (x_rect.center(), 4.0);
+        let color = if on { t.text } else { t.text_dim };
+        let g = one_line(ui, name, 14.0, rect.width() - 46.0 - 106.0, color);
+        p.galley(egui::pos2(pic.max.x + 8.0, rect.center().y - g.size().y / 2.0), g, color);
+        if let (Some(h), Some(f)) = (&heart, fav) {
+            // Like on the tiles: always on favorites, on the others under the pointer.
+            if f || hot {
+                heart_icon(p, h.rect.center(), 7.0, if f || h.hovered() { t.error } else { t.text_dim }, f);
+            }
+        }
+        eye_icon(p, eye.rect.center(), 8.5, if eye.hovered() { t.accent } else if on { t.text } else { t.text_dim }, !on);
+        let (c, d) = (x.rect.center(), 4.5);
         let s = Stroke::new(1.6_f32, if x.hovered() { t.error } else { t.text_dim });
         p.line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], s);
         p.line_segment([c + egui::vec2(-d, d), c + egui::vec2(d, -d)], s);
     }
-    let tip = format!("{name}\nClick to turn {}", if on { "off" } else { "on" });
-    ChipClicks { resp: resp.on_hover_text(tip), remove: x.clicked() }
+    RowClicks { resp, heart: heart.is_some_and(|h| h.clicked()), eye: eye.clicked(), remove: x.clicked() }
 }

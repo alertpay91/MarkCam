@@ -147,10 +147,12 @@ pub fn files() -> Vec<(&'static str, PathBuf)> {
     };
     add("My backgrounds", my_backgrounds_dir());
     if let Some(d) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("backgrounds"))) {
-        add("MarkCam pictures", d);
+        add("MarkCam pictures", d.clone());
+        add("With your name", d.join("named"));
     }
     // Development builds: the generated set (installed builds have it next to the exe).
     add("MarkCam pictures", crate::settings::app_dir().join("PackBackgrounds"));
+    add("With your name", crate::settings::app_dir().join("PackBackgrounds").join("named"));
     // The same picture in two places (installed + development set): show it once.
     let mut seen = std::collections::HashSet::new();
     out.retain(|(_, p)| seen.insert(p.file_name().map(|n| n.to_ascii_lowercase())));
@@ -974,6 +976,8 @@ pub struct Compositor {
     pub matte_src: Option<Mattes>,
     /// The picture background at frame size, for (choice, w, h).
     still: Option<(Choice, u32, u32, Vec<u8>)>,
+    /// The finished picture is mirrored (see `load_cover`).
+    mirrored: bool,
     video: Option<(PathBuf, crate::video::VideoStream)>,
     pub err: Option<String>,
     small: Vec<u8>,
@@ -1004,6 +1008,7 @@ impl Compositor {
             keyed_share: 0.0,
             matte_src: None,
             still: None,
+            mirrored: false,
             video: None,
             err: None,
             small: Vec::new(),
@@ -1022,6 +1027,21 @@ impl Compositor {
     /// Whether the AI segmentation is needed (always, except a color key without AI help).
     pub fn needs_matte(&self) -> bool {
         self.active() && (!self.key_mode || self.key_ai)
+    }
+
+    /// The finished picture is mirrored (see `load_cover`).
+    pub fn set_mirrored(&mut self, on: bool) {
+        if self.mirrored != on {
+            self.mirrored = on;
+            self.reload_named();
+        }
+    }
+
+    /// The user's name changed: load a background that shows it again.
+    pub fn reload_named(&mut self) {
+        if matches!(&self.choice, Choice::File(p) if crate::nametag::has(p)) {
+            self.still = None;
+        }
     }
 
     /// Let go of what only the current choice needs: a background video keeps decoding on
@@ -1092,7 +1112,7 @@ impl Compositor {
             }
             Choice::File(p) => {
                 if !matches!(&self.still, Some((c, sw, sh, _)) if *c == self.choice && *sw == w && *sh == h) {
-                    match load_cover(&p, w, h) {
+                    match load_cover(&p, w, h, self.mirrored) {
                         Ok(img) => self.still = Some((self.choice.clone(), w, h, img)),
                         Err(e) => {
                             self.err = Some(format!("background picture: {e}"));
@@ -1556,9 +1576,20 @@ fn box_blur_rgba(img: &mut [u8], tmp: &mut Vec<u8>, w: usize, h: usize, r: usize
 }
 
 /// Load a picture and scale it to cover `w`x`h` (cropping the overflow, centered).
-fn load_cover(p: &Path, w: u32, h: u32) -> anyhow::Result<Vec<u8>> {
-    let img = image::open(p)?.to_rgba8();
+/// With the user's name on it, it is turned over when the whole picture gets mirrored
+/// afterwards, so the name still reads normally.
+fn load_cover(p: &Path, w: u32, h: u32, mirrored: bool) -> anyhow::Result<Vec<u8>> {
+    let mut img = image::open(p)?.to_rgba8();
     let (iw, ih) = img.dimensions();
+    if crate::nametag::has(p) {
+        let mut f = [ovc_mcam::Frame { rgba: img.into_raw(), w: iw, h: ih, delay_ms: 0 }];
+        crate::nametag::write(p, &mut f);
+        let [f] = f;
+        img = image::RgbaImage::from_raw(iw, ih, f.rgba).ok_or_else(|| anyhow::anyhow!("picture size"))?;
+        if mirrored {
+            image::imageops::flip_horizontal_in_place(&mut img);
+        }
+    }
     let s = (w as f32 / iw as f32).max(h as f32 / ih as f32);
     let (sw, sh) = (((iw as f32 * s).ceil() as u32).max(w), ((ih as f32 * s).ceil() as u32).max(h));
     let scaled = image::imageops::resize(&img, sw, sh, image::imageops::FilterType::Triangle);
