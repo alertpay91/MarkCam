@@ -469,6 +469,30 @@ pub fn icon_tile(ui: &mut egui::Ui, w: f32, icon: ChipIcon, name: &str, on: bool
     (resp.on_hover_text(tip), heart.clicked())
 }
 
+/// One word on the Learn words page: its picture and the word.
+pub fn word_tile(ui: &mut egui::Ui, w: f32, thumb: Option<(egui::TextureId, egui::Vec2)>, icon: ChipIcon, word: &str, on: bool) -> egui::Response {
+    let img_h = w * 0.66;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, img_h + 24.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        p.rect_filled(rect, 8.0, if resp.hovered() { card_hover() } else { card_fill() });
+        if on || resp.hovered() {
+            p.rect_stroke(rect, 8.0, Stroke::new(if on { 2.0_f32 } else { 1.5 }, accent()));
+        }
+        let area = egui::Rect::from_min_size(rect.min + egui::vec2(6.0, 6.0), egui::vec2(w - 12.0, img_h - 6.0));
+        match thumb {
+            Some((tex, size)) => {
+                let k = (area.width() / size.x.max(1.0)).min(area.height() / size.y.max(1.0));
+                p.image(tex, egui::Rect::from_center_size(area.center(), size * k), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            None => chip_icon(p, area.center(), icon, accent()),
+        }
+        let g = one_line(ui, word, 13.0, w - 8.0, text());
+        p.galley(egui::pos2(rect.center().x - g.size().x / 2.0, rect.max.y - 20.0), g, text());
+    }
+    resp.on_hover_text(word)
+}
+
 /// Text cut with … to fit.
 fn one_line(ui: &egui::Ui, s: &str, size: f32, max_width: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple_singleline(s.to_string(), FontId::proportional(size), color);

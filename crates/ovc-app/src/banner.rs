@@ -144,6 +144,16 @@ pub(crate) fn text_path(font: &FontArc, text: &str, px: f32) -> (Option<Path>, f
     let mut x = 0.0f32;
     let mut prev: Option<(ab_glyph::GlyphId, *const FontArc)> = None;
     for ch in text.chars() {
+        // A blank for a missing letter: on the line with the letters. (The font's own hangs
+        // far below it, out of the plate.)
+        if ch == '_' {
+            if let Some(r) = tiny_skia::Rect::from_xywh(x, -0.1 * px, 0.46 * px, 0.1 * px) {
+                pb.push_rect(r);
+            }
+            x += 0.46 * px;
+            prev = None;
+            continue;
+        }
         let (f, id) = {
             let id = font.glyph_id(ch);
             if id.0 == 0 && !ch.is_whitespace() {

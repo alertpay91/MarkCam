@@ -119,6 +119,10 @@ pub struct Settings {
     pub banner_sel: usize,
     /// The name on the "With your name" effects (empty: the one on the name banner).
     pub my_name: String,
+    /// Learn words: how much of the word shows at first, with Chinese, on the right.
+    pub word_hint: crate::words::Hint,
+    pub word_zh: bool,
+    pub word_right: bool,
 }
 
 impl Default for Settings {
@@ -189,6 +193,9 @@ impl Default for Settings {
             banners: vec![crate::banner::BannerDef::default()],
             banner_sel: 0,
             my_name: String::new(),
+            word_hint: Default::default(),
+            word_zh: true,
+            word_right: false,
         }
     }
 }

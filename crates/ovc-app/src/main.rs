@@ -41,6 +41,7 @@ mod vbg;
 mod vcam;
 mod video;
 mod voice;
+mod words;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1031,6 +1032,7 @@ enum CatDialog {
 /// Whole-picture effects, opened as pages inside the Effects tab.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum FxPage {
+    Words,
     Class,
     Opposites,
     Festive,
@@ -1044,6 +1046,7 @@ enum FxPage {
 impl FxPage {
     fn title(self) -> &'static str {
         match self {
+            FxPage::Words => "Learn words",
             FxPage::Class => "Timer, dice, stars",
             FxPage::Opposites => "Opposites",
             FxPage::Festive => "Christmas & New Year",
@@ -1100,7 +1103,7 @@ fn opposites_ui(ui: &mut egui::Ui, fx: &mut Fx) {
             });
         }
         ui.add_space(4.0);
-        if ui.checkbox(&mut fx.opposite_words, "Show the word on the picture").changed() {
+        if ui.checkbox(&mut fx.opposite_words, "Show the word on the picture").changed() && fx.opposite.is_some() {
             fx.show_opposite_word();
         }
     });
@@ -1177,6 +1180,7 @@ fn class_tools_ui(ui: &mut egui::Ui, tools: &mut classtools::Tools) {
 /// One whole-picture effects page (Effects tab).
 fn picture_fx_ui(ui: &mut egui::Ui, fx: &mut Fx, page: FxPage, have_face_models: bool) {
     match page {
+        FxPage::Words => {} // `Studio::words_ui`
         FxPage::Class => class_tools_ui(ui, &mut fx.tools),
         FxPage::Opposites => opposites_ui(ui, fx),
         FxPage::Festive | FxPage::Weather | FxPage::Animated => {
@@ -1440,6 +1444,12 @@ struct Fx {
     /// The word of the opposite that is on ("Big"), drawn like a name banner.
     word: Option<banner::Live>,
     opposite: Option<(usize, usize)>,
+    /// Learn words: a word is on, its picture (or mask), the weather it turned on, and
+    /// whether they are on the right.
+    word_on: bool,
+    card: Option<Overlay>,
+    word_anim: Option<AnimKind>,
+    card_right: bool,
     opposite_words: bool,
     /// Timer, dice, reward stars.
     tools: classtools::Tools,
@@ -1525,6 +1535,10 @@ impl Fx {
             banner: None,
             word: None,
             opposite: None,
+            word_on: false,
+            card: None,
+            word_anim: None,
+            card_right: false,
             opposite_words: true,
             tools: Default::default(),
             zoom_at: None,
@@ -1620,6 +1634,9 @@ impl Fx {
 
     /// Turn one side of a pair of opposites on (and the one before it off).
     fn set_opposite(&mut self, new: Option<(usize, usize)>) {
+        if new.is_some() {
+            self.clear_word();
+        }
         if let Some((i, j)) = self.opposite.take() {
             match OPPOSITES[i][j].2 {
                 Side::Warp(k) if self.warp.kind == k => self.warp.kind = WarpKind::None,
@@ -1666,6 +1683,18 @@ impl Fx {
                     b.hide();
                 }
             }
+        }
+    }
+
+    /// A narrower (4:3) app sees the picture with its sides trimmed (see the camera plugin's
+    /// `fit`): the fraction of the width it loses on each side, to keep signs clear of it.
+    fn trimmed(&self, w: u32, h: u32) -> f32 {
+        match self.vcam.consumer() {
+            Some((cw, ch)) if cw > 0 && ch > 0 && h > 0 => {
+                let r = (w as f32 / h as f32) / (cw as f32 / ch as f32);
+                if r > 1.005 && r <= 1.34 { (1.0 - 1.0 / r) / 2.0 } else { 0.0 }
+            }
+            _ => 0.0,
         }
     }
 
@@ -1797,6 +1826,8 @@ impl Fx {
         self.vbg.release_unused();
         let mut bgbuf = std::mem::take(&mut self.bgbuf);
         let bg_on = self.vbg.active() && self.vbg.composite(&self.cur_rgba, self.cur_seq, w, h, &mut bgbuf);
+        let inset = self.trimmed(w, h);
+        self.place_card(w, h, inset);
         let base: &[u8] = if bg_on { &bgbuf } else { &self.cur_rgba };
 
         // Effects into the reused `work` buffer — or, with nothing to do, use the shared
@@ -1910,7 +1941,7 @@ impl Fx {
             self.under.extend_from_slice(&self.work);
         }
 
-        for ov in self.overlays.iter_mut().filter(|o| o.on) {
+        for ov in self.overlays.iter_mut().filter(|o| o.on).chain(self.card.iter_mut()) {
             let rgba = &mut self.work[..];
             if ov.anchor.is_some() {
                 // Face sticker (hat, glasses, beard…): placed relative to the eyes.
@@ -1939,15 +1970,6 @@ impl Fx {
                 None => ov.drawn = None,
             }
         }
-        // A narrower (4:3) app sees the picture with its sides trimmed (see the camera
-        // plugin's `fit`): keep the banner inside what it shows.
-        let inset = match self.vcam.consumer() {
-            Some((cw, ch)) if cw > 0 && ch > 0 && h > 0 => {
-                let r = (w as f32 / h as f32) / (cw as f32 / ch as f32);
-                if r > 1.005 && r <= 1.34 { (1.0 - 1.0 / r) / 2.0 } else { 0.0 }
-            }
-            _ => 0.0,
-        };
         self.tools.inset_x = inset;
         for b in [&mut self.word, &mut self.banner].into_iter().flatten() {
             b.inset_x = inset;
@@ -1979,6 +2001,14 @@ impl Fx {
             if readable {
                 for ov in self.overlays.iter().filter(|o| o.on && !o.follows_face()) {
                     ov.blit_mirrored(&mut self.mview, w, h);
+                }
+                // The word's picture stays on its side, over its caption.
+                if let Some(o) = self.card.as_ref().filter(|o| !o.follows_face()) {
+                    let (_, tw, th) = o.cache_key;
+                    if o.cache.len() == (tw * th * 4) as usize {
+                        let at = ((o.pos[0] * w as f32).round() as i32, (o.pos[1] * h as f32).round() as i32);
+                        blend_over(&mut self.mview, w, h, &o.cache, tw, th, at, 1.0);
+                    }
                 }
                 draw_signs(&mut self.tools, &mut self.word, &mut self.banner, &mut self.mview, w, h);
             }
@@ -2075,6 +2105,8 @@ struct Studio {
     favorites: bool,
     /// The whole-picture effects in "Active effects", in order; true = hidden with the eye.
     pics: Vec<(active::PicFx, bool)>,
+    /// The Learn words page.
+    lesson: words::Lesson,
     /// What "Hide all" hid: how many placed effects there were, which were on, and the
     /// whole-picture ones.
     hid_all: Option<(usize, Vec<usize>, Vec<active::PicFx>)>,
@@ -2234,6 +2266,7 @@ impl Studio {
             favorites: std::env::var_os("OVC_TEST_FAVORITES").is_some(),
             pics: Vec::new(),
             hid_all: None,
+            lesson: Default::default(),
             placed: Default::default(),
             off_timer: None,
             camctl_tried: None,
@@ -2306,9 +2339,9 @@ impl Studio {
         if std::env::var_os("OVC_CAMCTL").is_some() {
             s.tab = Tab::Adjust;
         }
-        // Testing aid: OVC_FX_PAGE=class|opposites|festive|weather|animated|distortion|look|filter opens that page.
+        // Testing aid: OVC_FX_PAGE=words|class|opposites|festive|weather|animated|distortion|look|filter opens that page.
         s.fx_page = std::env::var("OVC_FX_PAGE").ok().and_then(|p| {
-            [FxPage::Class, FxPage::Opposites, FxPage::Festive, FxPage::Weather, FxPage::Animated, FxPage::Distortion, FxPage::Look, FxPage::Filter]
+            [FxPage::Words, FxPage::Class, FxPage::Opposites, FxPage::Festive, FxPage::Weather, FxPage::Animated, FxPage::Distortion, FxPage::Look, FxPage::Filter]
                 .into_iter()
                 .find(|f| format!("{f:?}").eq_ignore_ascii_case(&p))
         });
@@ -2442,6 +2475,7 @@ impl Studio {
             self.banners = c.banners.clone();
             self.banner_sel = c.banner_sel.min(self.banners.len() - 1);
         }
+        (self.lesson.hint, self.lesson.zh, self.lesson.right) = (c.word_hint, c.word_zh, c.word_right);
         self.my_name = c.my_name.clone();
         // Someone who made their own name banner has already told us their name.
         if self.my_name.is_empty() && self.banners[self.banner_sel] != banner::BannerDef::default() {
@@ -2890,7 +2924,7 @@ impl Studio {
             warp_radius: fx.warp.radius,
             warp_strength: fx.warp.strength,
             warp_follow_face: fx.warp_follow_face,
-            anims: fx.anims.iter().map(|a| a.kind.id().to_string()).collect(),
+            anims: fx.anims.iter().filter(|a| fx.word_anim != Some(a.kind)).map(|a| a.kind.id().to_string()).collect(),
             anim_amount: fx.anim_amount,
             hidden_fx: self.hidden_pics(),
             audio_route: self.audio_route,
@@ -2942,6 +2976,9 @@ impl Studio {
             banners: self.banners.clone(),
             banner_sel: self.banner_sel,
             my_name: self.my_name.clone(),
+            word_hint: self.lesson.hint,
+            word_zh: self.lesson.zh,
+            word_right: self.lesson.right,
         }
     }
 
@@ -3864,6 +3901,10 @@ impl Studio {
                                     ui.label(egui::RichText::new(page.title()).strong());
                                 });
                                 ui.add_space(4.0);
+                                if page == FxPage::Words {
+                                    self.words_ui(ui, fx);
+                                    return;
+                                }
                                 egui::ScrollArea::vertical().id_salt("fx-page").auto_shrink([false, false]).show(ui, |ui| {
                                     picture_fx_ui(ui, fx, page, have_face_models);
                                 });
@@ -4012,6 +4053,10 @@ impl Studio {
                                         theme::section(ui, "MarkCam effects");
                                         ui.scope(|ui| {
                                             ui.spacing_mut().item_spacing.y = 0.0;
+                                            let topics = words::TOPICS.iter().map(|t| t.1.len()).sum();
+                                            if theme::list_row(ui, "Learn words (Animals, Food, Feelings…)", topics, fx.word_on as usize).clicked() {
+                                                self.fx_page = Some(FxPage::Words);
+                                            }
                                             if theme::list_row(ui, "Timer, dice, stars", 3, fx.tools.timer.is_some() as usize + fx.tools.dice.is_some() as usize + fx.tools.stars_on as usize).clicked() {
                                                 self.fx_page = Some(FxPage::Class);
                                             }
@@ -5579,8 +5624,12 @@ impl Studio {
                 Err(e) => self.load_err = Some(format!("load failed: {e}")),
             }
         }
+        let word = self.load_word();
         let mut fx_guard = fx_arc.lock().unwrap();
         let fx: &mut Fx = &mut fx_guard;
+        if let Some(card) = word {
+            self.show_word(fx, card);
+        }
         for mut ov in new_layers {
             // Taken off before: back where it was. (One more of the same starts in the middle.)
             if let Some(k) = ov.thumb_key.as_deref().filter(|k| !fx.overlays.iter().any(|o| o.thumb_key.as_deref() == Some(k))) {
@@ -5651,7 +5700,7 @@ impl Studio {
             }
         }
         // Spin up / signal the face tracker based on whether any face mask is active.
-        let want_face = fx.overlays.iter().any(|o| o.on && o.follows_face())
+        let want_face = fx.overlays.iter().filter(|o| o.on).chain(&fx.card).any(|o| o.follows_face())
             || fx.maker_preview.is_some()
             || (fx.warp.is_active() && fx.warp.kind.has_center() && fx.warp_follow_face && self.face_models.is_some());
         if want_face && self.tracker.is_none() {

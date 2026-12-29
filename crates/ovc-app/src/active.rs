@@ -20,6 +20,8 @@ pub enum PicFx {
     Dice,
     Stars,
     Banner,
+    /// The word from Learn words.
+    Word,
 }
 
 impl PicFx {
@@ -36,6 +38,7 @@ impl PicFx {
             PicFx::Dice => "Dice".into(),
             PicFx::Stars => "Reward stars".into(),
             PicFx::Banner => "Name banner".into(),
+            PicFx::Word => "Learn words".into(),
         }
     }
 
@@ -44,11 +47,11 @@ impl PicFx {
             PicFx::Anim(_) => theme::ChipIcon::Sparkle,
             PicFx::Warp(_) => theme::ChipIcon::Wave,
             PicFx::Look(_) | PicFx::Filter(_) | PicFx::Vignette(_) | PicFx::Blur => theme::ChipIcon::Tone,
-            PicFx::Opposite(..) | PicFx::Timer | PicFx::Dice | PicFx::Stars | PicFx::Banner => theme::ChipIcon::Sign,
+            PicFx::Opposite(..) | PicFx::Timer | PicFx::Dice | PicFx::Stars | PicFx::Banner | PicFx::Word => theme::ChipIcon::Sign,
         }
     }
 
-    /// Its name in the settings (favorites, hidden effects); a timer isn't remembered.
+    /// Its name in the settings (favorites, hidden effects); a timer and a word aren't remembered.
     pub fn id(self) -> Option<String> {
         Some(match self {
             PicFx::Opposite(i, j) => format!("fx:opposite:{i}:{j}"),
@@ -61,7 +64,7 @@ impl PicFx {
             PicFx::Dice => "fx:dice".into(),
             PicFx::Stars => "fx:stars".into(),
             PicFx::Banner => "fx:banner".into(),
-            PicFx::Timer => return None,
+            PicFx::Timer | PicFx::Word => return None,
         })
     }
 
@@ -97,7 +100,7 @@ impl PicFx {
             PicFx::Warp(_) => 1,
             PicFx::Look(_) => 2,
             PicFx::Filter(_) => 3,
-            PicFx::Opposite(..) => 4,
+            PicFx::Opposite(..) | PicFx::Word => 4, // one word at a time
             _ => 0,
         };
         // Some opposites are distortions, so those two share the one distortion slot.
@@ -118,7 +121,7 @@ pub fn on_picture(fx: &Fx) -> Vec<PicFx> {
         v.push(PicFx::Opposite(i, j));
     }
     // An opposite's own animation / distortion is already listed under its word.
-    v.extend(fx.anims.iter().map(|a| a.kind).filter(|k| !matches!(side, Some(Side::Anim(s)) if s == *k)).map(PicFx::Anim));
+    v.extend(fx.anims.iter().map(|a| a.kind).filter(|k| !matches!(side, Some(Side::Anim(s)) if s == *k) && fx.word_anim != Some(*k)).map(PicFx::Anim));
     if fx.warp.kind != WarpKind::None && !matches!(side, Some(Side::Warp(s)) if s == fx.warp.kind) {
         v.push(PicFx::Warp(fx.warp.kind));
     }
@@ -145,6 +148,9 @@ pub fn on_picture(fx: &Fx) -> Vec<PicFx> {
     }
     if fx.banner.as_ref().is_some_and(|b| !b.is_leaving()) {
         v.push(PicFx::Banner);
+    }
+    if fx.word_on {
+        v.push(PicFx::Word);
     }
     v
 }
@@ -261,6 +267,7 @@ impl Studio {
                 });
             }
             PicFx::Dice => fx.tools.dice = None,
+            PicFx::Word => fx.clear_word(),
             PicFx::Stars => fx.tools.stars_on = false,
             PicFx::Banner => {
                 if fx.banner.as_ref().is_some_and(|b| !b.is_leaving()) {
@@ -304,6 +311,7 @@ impl Studio {
                 }
             }
             PicFx::Dice => fx.tools.roll(),
+            PicFx::Word => self.word_again(),
             PicFx::Stars => fx.tools.stars_on = true,
             PicFx::Banner => self.toggle_banner(fx, ctx),
         }
