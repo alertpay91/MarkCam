@@ -16,7 +16,14 @@ made by a teacher, for teachers. Windows 10 / 11 and Linux (Linux Mint 22, Ubunt
   a frosted window, northern lights, golden confetti, midnight fireworks.
 - **Opposites:** big / small, tall / short, hot / cold, day / night, light / dark, fast / slow…
   one click each, with the word on the picture in English and Chinese.
-- **Timer, dice, reward stars:** a countdown or stopwatch, one or two dice, stars to earn.
+- **Learn words:** 12 topics, about 190 words. Pick a word and its picture, a mask on your
+  face or the weather itself comes on, with the word in English and Chinese. Quiz mode hides
+  the word until the students guess it.
+- **Rewards:** stars, a jar of marbles, a rocket to the Moon, a hidden picture.
+- **Timer, dice, number wheel** (no number comes twice until all have come up), **class
+  sounds** and an **end-of-lesson card**.
+- **With your name:** effects and backgrounds that carry the name you type.
+- **Your own order:** effects sit in five tabs you can rearrange, rename and add to.
 - **Weather:** rain, snow, thunderstorm, wind, sunshine, fog — over the whole picture.
 - **Whole-picture fun:** fireworks, disco lights, butterflies, music notes, flower petals,
   sparkles; looks like pop art, comic dots, night vision, old TV, glitch; "four of me",

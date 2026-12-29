@@ -36,10 +36,19 @@ PLAYING A VIDEO / LINK
     slider to jump anywhere.
 
 EFFECTS (right panel)
-  - Search all effects, browse categories, or MarkCam's own Animated (Fire,
-    Matrix, Snow, Rain, Balloons...), Distortions (Bulge, Swirl, Big eyes, Tiny head...)
-    and Color filters.
-  - Timer, dice, stars: a countdown or stopwatch, dice to roll, reward stars to give.
+  - Everything is in five tabs: Face, Teaching, Stickers, Picture and Mine. "Edit the
+    list" under them makes it yours: drag a row up, down or onto another tab, rename
+    or hide it, add your own tabs and categories. The search finds everything.
+  - Active effects (below): the eye hides an effect for a moment, x takes it off, the
+    heart puts it under Favorites.
+  - Learn words: pick a topic, then a word; its picture or mask comes on with the word
+    (and Chinese, if you like). Next goes on; Quiz hides the word until you show it.
+  - Rewards: stars, a jar of marbles, a rocket to the Moon or a hidden picture.
+  - Timer, dice, wheel: a countdown or stopwatch, dice, and a number wheel.
+  - Class sounds: right, try again, applause, drum roll... The class hears them through
+    MarkCam Microphone.
+  - End-of-lesson card: what the student did well today. The student's name is not saved.
+  - With your name: effects and backgrounds that MarkCam writes your name on.
   - Opposites: Big / Small, Hot / Cold, Day / Night... one click a side, with the word.
   - Christmas & New Year: sleigh, garland, fairy lights, snow crystals, fireworks...
   - "Make your own effect" (Effect Maker): build a face effect from emoji, pictures,
@@ -53,8 +62,7 @@ EFFECTS (right panel)
   - Right-click an effect: move it to a category, or delete it (your own files
     go to the Recycle Bin; library effects can be restored with "Restore deleted
     effects" at the bottom of the category list).
-  - Right-click a category (or open it and use Rename / Delete at the top):
-    rename or delete it. "+ New category" makes your own.
+  - Open a category and use Rename / Delete at the top, or "Edit the list" for all.
   - On the picture: click an effect to select it, drag to move, scroll to resize,
     Delete to remove. Face effects (hats, glasses, masks) follow your face.
 
