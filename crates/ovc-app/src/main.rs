@@ -42,6 +42,7 @@ mod vcam;
 mod video;
 mod voice;
 mod words;
+mod rewards;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1047,7 +1048,7 @@ impl FxPage {
     fn title(self) -> &'static str {
         match self {
             FxPage::Words => "Learn words",
-            FxPage::Class => "Timer, dice, stars",
+            FxPage::Class => "Timer, dice, rewards",
             FxPage::Opposites => "Opposites",
             FxPage::Festive => "Christmas & New Year",
             FxPage::Weather => "Weather",
@@ -1151,28 +1152,41 @@ fn class_tools_ui(ui: &mut egui::Ui, tools: &mut classtools::Tools) {
             }
         });
     });
-    theme::section(ui, "Reward stars");
+    theme::section(ui, "Rewards");
     theme::card(ui, |ui| {
-        ui.horizontal(|ui| {
-            if ui.add(egui::Button::new(egui::RichText::new("⭐ Give a star").strong().size(15.0)).fill(theme::accent_dim())).clicked() {
+        ui.horizontal_wrapped(|ui| {
+            for k in rewards::Kind::ALL {
+                if ui.selectable_label(tools.reward == k, k.name()).clicked() {
+                    tools.reward = k;
+                    tools.stars_on = true;
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.add(egui::Button::new(egui::RichText::new(tools.reward.give()).strong().size(15.0)).fill(theme::accent_dim())).clicked() {
                 tools.give_star();
             }
             if ui.button("Take one back").clicked() {
                 tools.take_star();
             }
             if ui.button("Start over").clicked() {
-                tools.stars = 0;
+                tools.start_over();
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut tools.stars_on, "Show");
             for n in [3, 5, 10] {
-                if ui.selectable_label(tools.goal == n, format!("{n} stars")).clicked() {
-                    tools.goal = n;
-                    tools.stars = tools.stars.min(n);
+                if ui.selectable_label(tools.goal == n, n.to_string()).on_hover_text(format!("{n} to the end")).clicked() {
+                    tools.set_goal(n);
                 }
             }
+            if tools.reward != rewards::Kind::Stars {
+                ui.checkbox(&mut tools.reward_right, "Right side");
+            }
         });
+        if let Some(h) = tools.hidden.as_ref().filter(|h| tools.reward == rewards::Kind::Picture && !h.word.is_empty()) {
+            ui.label(egui::RichText::new(format!("Behind it: {} (only you see this)", h.word)).color(theme::text_dim()));
+        }
     });
     ui.label(egui::RichText::new("They read normally for the class with Mirror on too.").small().color(theme::text_dim()));
 }
@@ -1451,7 +1465,7 @@ struct Fx {
     word_anim: Option<AnimKind>,
     card_right: bool,
     opposite_words: bool,
-    /// Timer, dice, reward stars.
+    /// Timer, dice, rewards.
     tools: classtools::Tools,
     /// Zooming in on the face: its center, following slowly so the picture stays calm.
     zoom_at: Option<[f32; 2]>,
@@ -2476,6 +2490,7 @@ impl Studio {
             self.banner_sel = c.banner_sel.min(self.banners.len() - 1);
         }
         (self.lesson.hint, self.lesson.zh, self.lesson.right) = (c.word_hint, c.word_zh, c.word_right);
+        (fx.tools.reward, fx.tools.reward_right) = (c.reward, c.reward_right);
         self.my_name = c.my_name.clone();
         // Someone who made their own name banner has already told us their name.
         if self.my_name.is_empty() && self.banners[self.banner_sel] != banner::BannerDef::default() {
@@ -2979,6 +2994,8 @@ impl Studio {
             word_hint: self.lesson.hint,
             word_zh: self.lesson.zh,
             word_right: self.lesson.right,
+            reward: fx.tools.reward,
+            reward_right: fx.tools.reward_right,
         }
     }
 
@@ -4057,7 +4074,7 @@ impl Studio {
                                             if theme::list_row(ui, "Learn words (Animals, Food, Feelings…)", topics, fx.word_on as usize).clicked() {
                                                 self.fx_page = Some(FxPage::Words);
                                             }
-                                            if theme::list_row(ui, "Timer, dice, stars", 3, fx.tools.timer.is_some() as usize + fx.tools.dice.is_some() as usize + fx.tools.stars_on as usize).clicked() {
+                                            if theme::list_row(ui, "Timer, dice, rewards", 3, fx.tools.timer.is_some() as usize + fx.tools.dice.is_some() as usize + fx.tools.stars_on as usize).clicked() {
                                                 self.fx_page = Some(FxPage::Class);
                                             }
                                             if theme::list_row(ui, "Opposites (Big / Small, Hot / Cold…)", OPPOSITES.len(), fx.opposite.is_some() as usize).clicked() {
@@ -5625,6 +5642,7 @@ impl Studio {
             }
         }
         let word = self.load_word();
+        self.load_hidden();
         let mut fx_guard = fx_arc.lock().unwrap();
         let fx: &mut Fx = &mut fx_guard;
         if let Some(card) = word {

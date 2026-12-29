@@ -123,6 +123,9 @@ pub struct Settings {
     pub word_hint: crate::words::Hint,
     pub word_zh: bool,
     pub word_right: bool,
+    /// What rewards are shown as, and on which side.
+    pub reward: crate::rewards::Kind,
+    pub reward_right: bool,
 }
 
 impl Default for Settings {
@@ -196,6 +199,8 @@ impl Default for Settings {
             word_hint: Default::default(),
             word_zh: true,
             word_right: false,
+            reward: Default::default(),
+            reward_right: true,
         }
     }
 }

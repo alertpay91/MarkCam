@@ -103,6 +103,12 @@ pub const TOPICS: &[(&str, &[Word])] = &[
     ]),
 ];
 
+/// Words with a picture of a thing (for the hidden picture): the word and its effect.
+pub fn things() -> Vec<(&'static str, &'static str)> {
+    let thing = |k: &str| ["Animals/", "Food/", "Things and places/"].iter().any(|c| k.starts_with(c));
+    TOPICS.iter().flat_map(|t| t.1).filter_map(|w| if let P(k) = w.show { thing(k).then_some((w.en, k)) } else { None }).collect()
+}
+
 /// How much of the word is on the picture before it is shown.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum Hint {
@@ -241,6 +247,31 @@ impl Studio {
                 self.load_err = Some(format!("load failed: {e}"));
                 Some(None)
             }
+        }
+    }
+
+    /// A picture for the hidden picture reward, if it needs one. Loaded without holding the
+    /// pipeline.
+    pub fn load_hidden(&mut self) {
+        let all = things();
+        let n = {
+            let mut fx = self.fx.lock().unwrap();
+            if !fx.tools.wants_picture() {
+                return;
+            }
+            fx.tools.pick(all.len())
+        };
+        // Its picture may have been deleted: the next one that is there.
+        let found = (0..all.len()).find_map(|i| {
+            let (word, key) = all[(n + i) % all.len()];
+            let o = overlay_from_file(&self.lib.item(key)?.r.file).ok()?;
+            let f = o.frames.first()?;
+            Some((word, rewards::pixmap(&f.rgba, f.w, f.h)?))
+        });
+        let mut fx = self.fx.lock().unwrap();
+        match found {
+            Some((word, pic)) => fx.tools.hide_picture(word, Some(pic)),
+            None => fx.tools.hide_picture("", None),
         }
     }
 

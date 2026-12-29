@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use tiny_skia::{Color, FillRule, LineCap, LineJoin, Path, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
 
+use crate::rewards;
 use crate::banner::{blend, blend_scaled, circle, draw_text, ease_out_back, fonts, rgba, rrect, shade, shadow, solid, text_path, vgrad};
 
 /// How long the dice tumble before they show their number.
@@ -55,6 +56,11 @@ pub struct Tools {
     pub stars_on: bool,
     pub stars: usize,
     pub goal: usize,
+    /// What the count is shown as, and (not for the stars) on the right side.
+    pub reward: rewards::Kind,
+    pub reward_right: bool,
+    pub hidden: Option<rewards::Hidden>,
+    art: rewards::Art,
     /// When the last star was given.
     starred: Option<Instant>,
     /// Fraction of the width trimmed off each side by a 4:3 app (see `banner::Live`).
@@ -76,6 +82,10 @@ impl Default for Tools {
             stars_on: false,
             stars: 0,
             goal: 5,
+            reward: Default::default(),
+            reward_right: true,
+            hidden: None,
+            art: Default::default(),
             starred: None,
             inset_x: 0.0,
             seed,
@@ -92,12 +102,62 @@ impl Tools {
         self.timer.is_some() || self.dice.is_some() || self.stars_on
     }
 
+    fn random(&mut self) -> u32 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        self.seed
+    }
+
+    /// The hidden picture is on and has no picture yet.
+    pub fn wants_picture(&self) -> bool {
+        self.stars_on && self.reward == rewards::Kind::Picture && self.hidden.is_none()
+    }
+
+    /// Any of `n` things.
+    pub fn pick(&mut self, n: usize) -> usize {
+        (self.random() >> 8) as usize % n.max(1)
+    }
+
+    /// Hide this picture; its pieces open in a random order.
+    pub fn hide_picture(&mut self, word: &'static str, pic: Option<Pixmap>) {
+        self.new_order();
+        if let Some(h) = &mut self.hidden {
+            (h.word, h.pic) = (word, pic);
+        }
+    }
+
+    /// Start over: nothing earned, another hidden picture.
+    pub fn start_over(&mut self) {
+        self.stars = 0;
+        self.starred = None;
+        self.hidden = None;
+    }
+
+    pub fn set_goal(&mut self, n: usize) {
+        self.goal = n;
+        self.stars = self.stars.min(n);
+        if self.hidden.is_some() {
+            self.new_order();
+        }
+    }
+
+    fn new_order(&mut self) {
+        let mut order: Vec<usize> = (0..self.goal).collect();
+        for i in (1..order.len()).rev() {
+            let j = self.pick(i + 1);
+            order.swap(i, j);
+        }
+        match &mut self.hidden {
+            Some(h) => h.order = order,
+            None => self.hidden = Some(rewards::Hidden { word: "", pic: None, order }),
+        }
+    }
+
     /// 1..=6, each equally likely.
     fn die(&mut self) -> usize {
         loop {
-            self.seed ^= self.seed << 13;
-            self.seed ^= self.seed >> 17;
-            self.seed ^= self.seed << 5;
+            self.random();
             let v = self.seed >> 29; // 0..=7
             if (1..=6).contains(&v) {
                 return v as usize;
@@ -130,8 +190,17 @@ impl Tools {
         let hf = h as f32;
         let edge = w as f32 * (0.025 + self.inset_x.clamp(0.0, 0.2));
         self.draw_timer(frame, w, h, w as f32 - edge, hf);
-        self.draw_dice(frame, w, h, w as f32 - edge, hf);
-        self.draw_stars(frame, w, h, edge, hf);
+        // A big reward stands in the bottom corner: the dice move over.
+        let big = if self.stars_on { self.reward.width() * hf } else { 0.0 };
+        let shift = if big > 0.0 && self.reward_right { big + hf * 0.02 } else { 0.0 };
+        self.draw_dice(frame, w, h, w as f32 - edge - shift, hf);
+        if big > 0.0 {
+            let cx = if self.reward_right { w as f32 - edge - big * 0.5 } else { edge + big * 0.5 };
+            let state = rewards::State { count: self.stars, goal: self.goal, since: self.starred.map_or(9.0, |s| s.elapsed().as_secs_f32()) };
+            self.art.draw(self.reward, frame, (w, h), cx, state, self.hidden.as_ref());
+        } else {
+            self.draw_stars(frame, w, h, edge, hf);
+        }
     }
 
     /// Top right: a round clock with the time and a ring running out.
@@ -290,7 +359,7 @@ fn star_path(c: f32, r: f32) -> Option<Path> {
     pb.finish()
 }
 
-fn star(side: f32, gold: bool) -> Option<Pixmap> {
+pub(crate) fn star(side: f32, gold: bool) -> Option<Pixmap> {
     let mut pm = Pixmap::new(side as u32, side as u32)?;
     let id = Transform::identity();
     let p = star_path(side * 0.5, side * 0.38)?;
@@ -312,6 +381,22 @@ fn star(side: f32, gold: bool) -> Option<Pixmap> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_picture_life() {
+        let mut t = Tools { seed: 99, stars_on: true, reward: rewards::Kind::Picture, ..Default::default() };
+        assert!(t.wants_picture());
+        t.hide_picture("lion", None);
+        assert!(!t.wants_picture());
+        t.set_goal(10);
+        let mut o = t.hidden.as_ref().unwrap().order.clone();
+        o.sort();
+        assert_eq!(o, (0..10).collect::<Vec<_>>());
+        assert_eq!(t.hidden.as_ref().unwrap().word, "lion");
+        t.give_star();
+        t.start_over();
+        assert!(t.stars == 0 && t.wants_picture());
+    }
 
     #[test]
     fn dice_are_fair_enough() {

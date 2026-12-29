@@ -36,7 +36,7 @@ impl PicFx {
             PicFx::Blur => "Blur".into(),
             PicFx::Timer => "Timer".into(),
             PicFx::Dice => "Dice".into(),
-            PicFx::Stars => "Reward stars".into(),
+            PicFx::Stars => "Rewards".into(),
             PicFx::Banner => "Name banner".into(),
             PicFx::Word => "Learn words".into(),
         }
