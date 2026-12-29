@@ -375,8 +375,9 @@ pub fn logo(ui: &mut egui::Ui) {
     ui.painter().circle_filled(c, 4.0, accent());
 }
 
-/// A full-width list row (category list): left-aligned label, dim count on the right.
-pub fn list_row(ui: &mut egui::Ui, label: &str, count: usize) -> egui::Response {
+/// A full-width list row (category list): left-aligned label, dim count on the right and before it how
+/// many are on the picture.
+pub fn list_row(ui: &mut egui::Ui, label: &str, count: usize, on: usize) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
@@ -389,98 +390,111 @@ pub fn list_row(ui: &mut egui::Ui, label: &str, count: usize) -> egui::Response 
         p.rect_filled(f, 2.0, text_dim());
         p.text(rect.left_center() + egui::vec2(36.0, 0.0), egui::Align2::LEFT_CENTER, label, FontId::proportional(14.0), text());
         p.text(rect.right_center() - egui::vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, count.to_string(), FontId::proportional(12.0), text_dim());
+        if on > 0 {
+            p.text(rect.right_center() - egui::vec2(46.0, 0.0), egui::Align2::RIGHT_CENTER, format!("{on} on"), FontId::proportional(13.0), accent());
+        }
     }
     resp
 }
 
-/// What happened on a [`layer_tile`] this frame.
-#[derive(Default)]
-pub struct TileClicks {
-    pub select: bool,
-    pub toggle: bool,
+/// A round accent badge with a tick: this effect is on.
+pub fn check_mark(p: &egui::Painter, c: egui::Pos2) {
+    p.circle_filled(c, 9.0, accent());
+    let s = Stroke::new(2.0_f32, if current().light { Color32::WHITE } else { bg() });
+    p.line_segment([c + egui::vec2(-4.0, 0.2), c + egui::vec2(-1.2, 3.0)], s);
+    p.line_segment([c + egui::vec2(-1.2, 3.0), c + egui::vec2(4.2, -3.0)], s);
+}
+
+/// What an [`effect_chip`] without a picture shows, drawn so it never depends on font glyphs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChipIcon {
+    /// A placed effect (its own picture, once loaded).
+    Picture,
+    /// Weather and animations.
+    Sparkle,
+    /// Distortions.
+    Wave,
+    /// Looks and color filters.
+    Tone,
+    /// Timer, dice, stars, words.
+    Sign,
+}
+
+fn chip_icon(p: &egui::Painter, c: egui::Pos2, icon: ChipIcon, color: Color32) {
+    let s = Stroke::new(1.8_f32, color);
+    match icon {
+        ChipIcon::Picture => {}
+        ChipIcon::Sparkle => {
+            // A four-pointed star: four thin kites.
+            for (dx, dy) in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+                let (d, n) = (egui::vec2(dx, dy), egui::vec2(-dy, dx));
+                p.add(egui::Shape::convex_polygon(vec![c, c + (d + n) * 2.2, c + d * 9.0, c + (d - n) * 2.2], color, Stroke::NONE));
+            }
+        }
+        ChipIcon::Wave => {
+            for y in [-4.0, 4.0] {
+                let pts = (0..=16).map(|i| c + egui::vec2(i as f32 - 8.0, y + 2.6 * (i as f32 * std::f32::consts::PI / 5.3).sin())).collect();
+                p.add(egui::Shape::line(pts, s));
+            }
+        }
+        ChipIcon::Tone => {
+            p.circle_stroke(c, 8.0, s);
+            let half = (0..=12).map(|i| std::f32::consts::PI * (i as f32 / 12.0 - 0.5)).map(|a| c + egui::vec2(a.cos(), a.sin()) * 8.0).collect();
+            p.add(egui::Shape::convex_polygon(half, color, Stroke::NONE));
+        }
+        ChipIcon::Sign => {
+            p.rect_stroke(egui::Rect::from_center_size(c, egui::vec2(18.0, 14.0)), Rounding::same(3.0), s);
+            p.line_segment([c + egui::vec2(-5.0, -2.0), c + egui::vec2(5.0, -2.0)], s);
+            p.line_segment([c + egui::vec2(-5.0, 2.5), c + egui::vec2(2.0, 2.5)], s);
+        }
+    }
+}
+
+/// What happened on an [`effect_chip`] this frame.
+pub struct ChipClicks {
+    /// The chip itself: a click turns the effect on / off.
+    pub resp: egui::Response,
     pub remove: bool,
 }
 
-/// An eye (open, or crossed out when `hidden`), drawn so it never depends on font glyphs.
-pub fn eye_icon(p: &egui::Painter, c: egui::Pos2, r: f32, color: Color32, hidden: bool) {
-    let stroke = Stroke::new(1.4_f32, color);
-    let n = 14;
-    let mut pts = Vec::with_capacity(2 * n + 2);
-    for i in 0..=n {
-        let t = i as f32 / n as f32;
-        pts.push(egui::pos2(c.x - r + 2.0 * r * t, c.y - r * 0.62 * (std::f32::consts::PI * t).sin()));
-    }
-    for i in 0..=n {
-        let t = i as f32 / n as f32;
-        pts.push(egui::pos2(c.x + r - 2.0 * r * t, c.y + r * 0.62 * (std::f32::consts::PI * t).sin()));
-    }
-    p.add(egui::Shape::closed_line(pts, stroke));
-    p.circle_filled(c, r * 0.3, color);
-    if hidden {
-        p.line_segment([c + egui::vec2(-r, r * 0.85), c + egui::vec2(r, -r * 0.85)], Stroke::new(1.8_f32, color));
-    }
-}
-
-/// One effect on the picture, as a small card: its picture, its name, an eye to hide /
-/// show it and × to take it off. Hidden ones are dimmed, with a crossed-out eye.
-pub fn layer_tile(ui: &mut egui::Ui, id: egui::Id, thumb: Option<(egui::TextureId, egui::Vec2)>, name: &str, on: bool, selected: bool) -> TileClicks {
-    let size = egui::vec2(78.0, 74.0);
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let mut out = TileClicks { select: resp.clicked(), ..Default::default() };
+/// One effect in "Active effects": picture, name and × in a row. Off ones are only outlined.
+#[allow(clippy::too_many_arguments)]
+pub fn effect_chip(ui: &mut egui::Ui, id: egui::Id, w: f32, thumb: Option<(egui::TextureId, egui::Vec2)>, icon: ChipIcon, name: &str, on: bool, selected: bool) -> ChipClicks {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 40.0), egui::Sense::hover());
+    let resp = ui.interact(rect, id, egui::Sense::click());
+    let x_rect = egui::Rect::from_center_size(rect.right_center() - egui::vec2(16.0, 0.0), egui::vec2(28.0, 36.0));
+    let x = ui.interact(x_rect, id.with("x"), egui::Sense::click()).on_hover_text("Remove from this list");
+    let hot = resp.hovered() || x.hovered();
     let t = current();
-    let eye_rect = egui::Rect::from_center_size(rect.left_top() + egui::vec2(13.0, 13.0), egui::vec2(20.0, 20.0));
-    let x_rect = egui::Rect::from_center_size(rect.right_top() + egui::vec2(-13.0, 13.0), egui::vec2(20.0, 20.0));
-    let eye = ui.interact(eye_rect, id.with("eye"), egui::Sense::click()).on_hover_text(if on { "Hide (keep it here for later)" } else { "Show again" });
-    let x = ui.interact(x_rect, id.with("x"), egui::Sense::click()).on_hover_text("Remove from the picture");
-    out.toggle = eye.clicked();
-    out.remove = x.clicked();
-    let hot = resp.hovered() || eye.hovered() || x.hovered();
-    resp.on_hover_text(name);
-    if !ui.is_rect_visible(rect) {
-        return out;
-    }
-    let p = ui.painter();
-    let fill = if selected || hot { t.card_hover } else { t.card };
-    let ring = if selected { Stroke::new(2.0_f32, t.accent) } else { Stroke::new(1.0_f32, t.outline) };
-    p.rect(rect, Rounding::same(10.0), fill, ring);
-    // The picture, fitted into the top part.
-    let pic = egui::Rect::from_min_max(rect.min + egui::vec2(8.0, 8.0), egui::pos2(rect.max.x - 8.0, rect.min.y + 50.0));
-    if let Some((tex, tsize)) = thumb {
-        let k = (pic.width() / tsize.x.max(1.0)).min(pic.height() / tsize.y.max(1.0));
-        let r = egui::Rect::from_center_size(pic.center(), tsize * k);
-        let tint = if on { Color32::WHITE } else { Color32::WHITE.gamma_multiply(0.45) };
-        p.image(tex, r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), tint);
-    }
-    // The name under it, shortened to fit.
-    let font = FontId::proportional(11.0);
-    let color = if on { t.text } else { t.text_dim };
-    let max_w = rect.width() - 10.0;
-    let fits = |s: &str| p.layout_no_wrap(s.to_owned(), font.clone(), color).size().x <= max_w;
-    let mut shown = name.to_string();
-    if !fits(&shown) {
-        let chars: Vec<char> = name.chars().collect();
-        let mut n = chars.len();
-        while n > 1 && !fits(&format!("{}…", chars[..n].iter().collect::<String>().trim_end())) {
-            n -= 1;
-        }
-        shown = format!("{}…", chars[..n].iter().collect::<String>().trim_end());
-    }
-    p.text(egui::pos2(rect.center().x, rect.max.y - 12.0), egui::Align2::CENTER_CENTER, shown, font, color);
-    // The round buttons show on hover; a hidden one always shows its crossed-out eye.
-    for (r, h, is_eye) in [(eye_rect, eye.hovered(), true), (x_rect, x.hovered(), false)] {
-        if hot || selected || (is_eye && !on) {
-            let bg = if h { if is_eye { t.accent_dim } else { t.error.gamma_multiply(0.85) } } else { t.panel.gamma_multiply(0.9) };
-            p.circle(r.center(), 9.0, bg, Stroke::new(1.0_f32, t.outline));
-            let fg = if h && !is_eye { Color32::WHITE } else { t.text };
-            if is_eye {
-                eye_icon(p, r.center(), 5.5, fg, !on);
-            } else {
-                let d = 3.2;
-                let s = Stroke::new(1.5_f32, fg);
-                p.line_segment([r.center() + egui::vec2(-d, -d), r.center() + egui::vec2(d, d)], s);
-                p.line_segment([r.center() + egui::vec2(-d, d), r.center() + egui::vec2(d, -d)], s);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let fill = match (on, hot) {
+            (true, false) => t.widget,
+            (true, true) => t.widget_hover,
+            (false, false) => Color32::TRANSPARENT,
+            (false, true) => t.card_hover,
+        };
+        let ring = if selected && on { Stroke::new(1.5_f32, t.accent) } else if on { Stroke::NONE } else { Stroke::new(1.0_f32, t.outline) };
+        p.rect(rect.shrink(1.0), Rounding::same(8.0), fill, ring);
+        let pic = egui::Rect::from_center_size(rect.left_center() + egui::vec2(24.0, 0.0), egui::vec2(34.0, 32.0));
+        match thumb {
+            Some((tex, size)) => {
+                let k = (pic.width() / size.x.max(1.0)).min(pic.height() / size.y.max(1.0));
+                let tint = if on || hot { Color32::WHITE } else { Color32::WHITE.gamma_multiply(0.55) };
+                p.image(tex, egui::Rect::from_center_size(pic.center(), size * k), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), tint);
             }
+            None => chip_icon(p, pic.center(), icon, if on { t.accent } else { t.text_dim }),
         }
+        let color = if on || hot { t.text } else { t.text_dim };
+        let mut job = egui::text::LayoutJob::simple_singleline(name.to_string(), FontId::proportional(14.0), color);
+        job.wrap = egui::text::TextWrapping { max_width: x_rect.min.x - pic.max.x - 8.0, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+        let galley = ui.fonts(|f| f.layout_job(job));
+        p.galley(egui::pos2(pic.max.x + 7.0, rect.center().y - galley.size().y / 2.0), galley, color);
+        let (c, d) = (x_rect.center(), 4.0);
+        let s = Stroke::new(1.6_f32, if x.hovered() { t.error } else { t.text_dim });
+        p.line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], s);
+        p.line_segment([c + egui::vec2(-d, d), c + egui::vec2(d, -d)], s);
     }
-    out
+    let tip = format!("{name}\nClick to turn {}", if on { "off" } else { "on" });
+    ChipClicks { resp: resp.on_hover_text(tip), remove: x.clicked() }
 }

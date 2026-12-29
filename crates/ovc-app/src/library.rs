@@ -303,6 +303,12 @@ impl Library {
             .unwrap_or(&item.category)
     }
 
+    /// The category the effect with this key is shown in.
+    pub fn category_of_key(&self, key: &str) -> Option<String> {
+        let items = self.items.lock().unwrap();
+        items.iter().chain(self.imported.iter()).find(|i| i.key == key).map(|i| self.category_of(i).to_string())
+    }
+
     /// Items in one category.
     pub fn in_category(&self, cat: &str) -> Vec<Item> {
         let items = self.items.lock().unwrap();

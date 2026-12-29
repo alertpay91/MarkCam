@@ -9,6 +9,7 @@
 mod library;
 mod settings;
 mod theme;
+mod active;
 mod audio;
 mod autostart;
 
@@ -1047,28 +1048,6 @@ impl FxPage {
     }
 }
 
-/// How many whole-picture effects are on (weather/animations, distortion, look, filter,
-/// vignette, blur).
-fn picture_fx_count(fx: &Fx) -> usize {
-    fx.anims.len()
-        + matches!(fx.opposite, Some((i, j)) if matches!(OPPOSITES[i][j].2, Side::Warp(WarpKind::None))) as usize
-        + (fx.warp.kind != WarpKind::None) as usize
-        + (fx.look != Look::None) as usize
-        + (fx.filter != Filter::None) as usize
-        + (fx.vignette_amount > 0.0) as usize
-        + fx.blur_on as usize
-}
-
-fn picture_fx_off(fx: &mut Fx) {
-    fx.set_opposite(None);
-    fx.anims.clear();
-    fx.warp.kind = WarpKind::None;
-    fx.look = Look::None;
-    fx.filter = Filter::None;
-    fx.vignette_amount = 0.0;
-    fx.blur_on = false;
-}
-
 /// Timer / dice / stars, the opposite's word and the name banner, on top of everything.
 fn draw_signs(tools: &mut classtools::Tools, word: &mut Option<banner::Live>, name: &mut Option<banner::Live>, frame: &mut [u8], w: u32, h: u32) {
     tools.draw(frame, w, h);
@@ -1223,7 +1202,8 @@ fn picture_fx_ui(ui: &mut egui::Ui, fx: &mut Fx, page: FxPage, have_face_models:
                 ui.horizontal_wrapped(|ui| {
                     for k in WarpKind::ALL {
                         if ui.selectable_label(fx.warp.kind == k, k.name()).clicked() {
-                            fx.warp.kind = k;
+                            // Clicked again: off.
+                            fx.warp.kind = if fx.warp.kind == k { WarpKind::None } else { k };
                         }
                     }
                 });
@@ -1254,7 +1234,8 @@ fn picture_fx_ui(ui: &mut egui::Ui, fx: &mut Fx, page: FxPage, have_face_models:
                 ui.horizontal_wrapped(|ui| {
                     for l in Look::ALL {
                         if ui.selectable_label(fx.look == l, l.name()).clicked() {
-                            fx.look = l;
+                            // Clicked again: off.
+                            fx.look = if fx.look == l { Look::None } else { l };
                         }
                     }
                 });
@@ -1268,7 +1249,8 @@ fn picture_fx_ui(ui: &mut egui::Ui, fx: &mut Fx, page: FxPage, have_face_models:
                 ui.horizontal_wrapped(|ui| {
                     for f in Filter::ALL {
                         if ui.selectable_label(fx.filter == f, f.name()).clicked() {
-                            fx.filter = f;
+                            // Clicked again: off.
+                            fx.filter = if fx.filter == f { Filter::None } else { f };
                         }
                     }
                 });
@@ -1326,7 +1308,7 @@ impl Tab {
 }
 
 /// One effect in the browser grid: thumbnail, name, and a GIF/FACE badge. Clicking adds it.
-fn effect_tile(ui: &mut egui::Ui, thumbs: &mut library::Thumbs, item: &library::Item, w: f32, supported: bool) -> egui::Response {
+fn effect_tile(ui: &mut egui::Ui, thumbs: &mut library::Thumbs, item: &library::Item, w: f32, supported: bool, on: bool) -> egui::Response {
     let img_h = w * 0.72;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, img_h + 24.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
@@ -1335,6 +1317,9 @@ fn effect_tile(ui: &mut egui::Ui, thumbs: &mut library::Thumbs, item: &library::
         painter.rect_filled(rect, 8.0, if hovered { theme::card_hover() } else { theme::card_fill() });
         if hovered {
             painter.rect_stroke(rect, 8.0, egui::Stroke::new(1.5_f32, theme::accent()));
+        }
+        if on {
+            painter.rect_stroke(rect, 8.0, egui::Stroke::new(2.0_f32, theme::accent()));
         }
         let area = egui::Rect::from_min_size(rect.min + egui::vec2(6.0, 6.0), egui::vec2(w - 12.0, img_h - 6.0));
         match thumbs.get(item) {
@@ -1368,11 +1353,14 @@ fn effect_tile(ui: &mut egui::Ui, thumbs: &mut library::Thumbs, item: &library::
             painter.rect_filled(r, 4.0, col.gamma_multiply(0.85));
             painter.text(r.center(), egui::Align2::CENTER_CENTER, txt, egui::FontId::proportional(9.5), egui::Color32::BLACK);
         }
+        if on {
+            theme::check_mark(painter, rect.right_top() + egui::vec2(-14.0, 14.0));
+        }
     }
     let tip = match (supported, item.kind()) {
         (false, ovc_mcam::Kind::FaceMask) => format!("{} — download the face models in Setup first", item.name()),
         (false, _) => format!("{} — not supported yet", item.name()),
-        (true, _) => format!("{} · {}\nClick to add", item.name(), item.category),
+        (true, _) => format!("{} · {}\nClick to turn {}", item.name(), item.category, if on { "off" } else { "on" }),
     };
     resp.on_hover_text(tip)
 }
@@ -2075,6 +2063,10 @@ struct Studio {
     ip_cameras: Vec<String>,
     /// Effects tab: a whole-picture effects page open (weather, looks…).
     fx_page: Option<FxPage>,
+    /// Whole-picture effects turned off in "Active effects", ready to come back.
+    off_fx: Vec<active::PicFx>,
+    /// The timer turned off there, and whether it was running.
+    off_timer: Option<(classtools::Timer, bool)>,
     /// Adjust tab, camera settings: the camera last opened (key; `None` = none) and when.
     camctl_tried: Option<String>,
     camctl_opened: std::time::Instant,
@@ -2132,6 +2124,9 @@ struct Studio {
     saved: settings::Settings,
     save_check: std::time::Instant,
     shot_requested: bool,
+    /// OVC_TEST_CLICKS left to do (right button?, x, y), and frames since the last one.
+    test_clicks: Vec<(bool, f32, f32)>,
+    test_wait: u32,
 
     // Preview manipulation of overlays.
     selected: Option<usize>,
@@ -2217,6 +2212,8 @@ impl Studio {
             pending_ipcam: None,
             ip_cameras: Vec::new(),
             fx_page: None,
+            off_fx: Vec::new(),
+            off_timer: None,
             camctl_tried: None,
             camctl_opened: std::time::Instant::now(),
             camctl_dev: None,
@@ -2250,6 +2247,11 @@ impl Studio {
             saved: cfg.clone(),
             save_check: std::time::Instant::now(),
             shot_requested: false,
+            test_clicks: std::env::var("OVC_TEST_CLICKS").unwrap_or_default().split(';').filter_map(|c| {
+                let (x, y) = c.trim().trim_start_matches('r').split_once(',')?;
+                Some((c.trim().starts_with('r'), x.parse().ok()?, y.parse().ok()?))
+            }).collect(),
+            test_wait: 0,
             selected: None,
             drag_mode: None,
             grab: (0.0, 0.0),
@@ -2526,7 +2528,7 @@ impl Studio {
                 let _ = buf.save(&path);
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        } else if self.last.elapsed().as_secs_f32() < 0.6 && fx.processed > 150 && !self.shot_requested {
+        } else if self.last.elapsed().as_secs_f32() < 0.6 && fx.processed > 150 && self.test_clicks.is_empty() && !self.shot_requested {
             self.shot_requested = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
         }
@@ -3185,6 +3187,30 @@ impl Perf {
 }
 
 impl eframe::App for Studio {
+    /// Testing aid: OVC_TEST_CLICKS="x,y;x,y" (points; "r" before one: right button) clicks
+    /// there one after another, before OVC_SCREENSHOT takes its picture.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.test_clicks.is_empty() || self.last_processed < 60 {
+            return;
+        }
+        self.test_wait += 1;
+        let (right, x, y) = self.test_clicks[0];
+        let pos = egui::pos2(x, y);
+        // Point, press, release in separate frames, then a pause for the panels to settle.
+        let button = |pressed| egui::Event::PointerButton { pos, button: if right { egui::PointerButton::Secondary } else { egui::PointerButton::Primary }, pressed, modifiers: Default::default() };
+        raw.events.retain(|e| !matches!(e, egui::Event::PointerGone | egui::Event::PointerMoved(_)));
+        match self.test_wait {
+            1..=5 => raw.events.push(egui::Event::PointerMoved(pos)),
+            6 => raw.events.push(button(true)),
+            7 => raw.events.push(button(false)),
+            30 => {
+                self.test_wait = 0;
+                self.test_clicks.remove(0);
+            }
+            _ => {}
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let t_update = std::time::Instant::now();
         if self.theme_shown != self.theme_id {
@@ -3729,76 +3755,9 @@ impl Studio {
                 match self.tab {
                     Tab::Banner => self.banner_panel(ui, ctx, fx),
                     Tab::Effects => {
-                        // What is on the picture now, pinned under the effect grid: click one to
-                        // select it on the preview, the eye to hide it for later, × to take it
-                        // off (Layers has the details).
-                        if !fx.overlays.is_empty() {
-                            let mut select: Option<usize> = None;
-                            let mut remove: Option<usize> = None;
-                            let mut toggle: Option<usize> = None;
-                            let mut to_layers = false;
-                            egui::TopBottomPanel::bottom("on-the-picture")
-                                .frame(egui::Frame::none().fill(theme::panel()).inner_margin(egui::Margin { left: 0.0, right: 0.0, top: 6.0, bottom: 2.0 }))
-                                .show_inside(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        let shown = fx.overlays.iter().filter(|o| o.on).count();
-                                        let hidden = fx.overlays.len() - shown;
-                                        theme::section(ui, &if hidden > 0 { format!("On the picture · {shown} shown, {hidden} hidden") } else { format!("On the picture · {shown}") });
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            if ui.small_button("Edit…").on_hover_text("Size, opacity, order: the Layers tab").clicked() {
-                                                to_layers = true;
-                                            }
-                                        });
-                                    });
-                                    egui::ScrollArea::horizontal().id_salt("on-the-picture-row").auto_shrink([false, true]).show(ui, |ui| {
-                                        // The mouse wheel scrolls the row sideways (a wheel only goes up/down).
-                                        if ui.rect_contains_pointer(ui.clip_rect()) {
-                                            ui.ctx().input_mut(|i| {
-                                                if i.smooth_scroll_delta.x == 0.0 {
-                                                    i.smooth_scroll_delta.x = i.smooth_scroll_delta.y;
-                                                    i.smooth_scroll_delta.y = 0.0;
-                                                }
-                                            });
-                                        }
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 6.0;
-                                            for (i, ov) in fx.overlays.iter().enumerate() {
-                                                let src = ov.source.clone();
-                                                let thumb = ov
-                                                    .thumb_key
-                                                    .as_deref()
-                                                    .and_then(|k| self.thumbs.get_for(k, || src.as_ref().and_then(library::effect_ref_of)))
-                                                    .map(|t| (t.id(), t.size_vec2()));
-                                                let c = theme::layer_tile(ui, egui::Id::new(("layer-tile", i)), thumb, &ov.name, ov.on, self.selected == Some(i));
-                                                if c.select {
-                                                    select = Some(i);
-                                                }
-                                                if c.toggle {
-                                                    toggle = Some(i);
-                                                }
-                                                if c.remove {
-                                                    remove = Some(i);
-                                                }
-                                            }
-                                        });
-                                    });
-                                    ui.add_space(4.0);
-                                });
-                            if let Some(i) = toggle {
-                                fx.overlays[i].on = !fx.overlays[i].on;
-                            }
-                            if let Some(i) = select {
-                                self.selected = Some(i);
-                            }
-                            if let Some(i) = remove {
-                                fx.overlays.remove(i);
-                                self.selected = None;
-                            }
-                            if to_layers {
-                                self.tab = Tab::Layers;
-                            }
-                        }
-                        // The rest takes the space above that strip (it scrolls there instead of
+                        // Below: what is on (and what was turned off); above it: what to choose from.
+                        self.active_panel(ui, ctx, fx);
+                        // The rest takes the space above that (it scrolls there instead of
                         // running under it).
                         egui::CentralPanel::default().frame(egui::Frame::none()).show_inside(ui, |ui| {
                             // Buttons first (right-aligned), the search box takes what is left —
@@ -3848,18 +3807,6 @@ impl Studio {
                                         self.fx_page = None;
                                     }
                                     ui.label(egui::RichText::new(page.title()).strong());
-                                    let on = picture_fx_count(fx);
-                                    if on > 0 {
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            if ui
-                                                .small_button(format!("Turn all off ({on})"))
-                                                .on_hover_text("Weather, animations, distortion, look, filter, vignette and blur off (placed effects and the background stay)")
-                                                .clicked()
-                                            {
-                                                picture_fx_off(fx);
-                                            }
-                                        });
-                                    }
                                 });
                                 ui.add_space(4.0);
                                 egui::ScrollArea::vertical().id_salt("fx-page").auto_shrink([false, false]).show(ui, |ui| {
@@ -3896,7 +3843,7 @@ impl Studio {
                                     });
                                     if !items.is_empty() {
                                         ui.label(
-                                            egui::RichText::new("Right-click an effect to move or delete it.")
+                                            egui::RichText::new("Click: on / off. Right-click: add one more, move or delete.")
                                                 .small()
                                                 .color(theme::text_dim()),
                                         );
@@ -3921,16 +3868,23 @@ impl Studio {
                                                     };
                                                     let moved = self.lib.is_moved(it);
                                                     let here = self.lib.category_of(it).to_string();
-                                                    let resp = effect_tile(ui, &mut self.thumbs, it, tile, ok);
+                                                    let resp = effect_tile(ui, &mut self.thumbs, it, tile, ok, active::layer_on(fx, &it.key));
                                                     if resp.clicked() {
                                                         if ok {
-                                                            add_items.push(it.clone());
+                                                            // On the picture (or waiting, turned off): on / off. Else add it.
+                                                            if !active::toggle_layers(fx, &it.key, &mut self.selected) {
+                                                                add_items.push(it.clone());
+                                                            }
                                                         } else if it.kind() == ovc_mcam::Kind::FaceMask {
                                                             self.load_err = Some("face masks need the face models — see Setup".into());
                                                         }
                                                     }
                                                     resp.context_menu(|ui| {
                                                         ui.label(egui::RichText::new(it.name()).strong());
+                                                        if ok && fx.overlays.iter().any(|o| o.thumb_key.as_deref() == Some(it.key.as_str())) && ui.button("Add one more").clicked() {
+                                                            add_items.push(it.clone());
+                                                            ui.close_menu();
+                                                        }
                                                         ui.menu_button("Move to category", |ui| {
                                                             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                                                                 for c in move_targets.iter().filter(|c| **c != here) {
@@ -3978,6 +3932,9 @@ impl Studio {
                                     }
                                     let cats: Vec<(String, usize)> = self.lib.categories().to_vec();
                                     let own_cats = self.lib.own_categories();
+                                    // How many effects of each category are on the picture.
+                                    let on_cats: Vec<String> = fx.overlays.iter().filter(|o| o.on).filter_map(|o| self.lib.category_of_key(o.thumb_key.as_deref()?)).collect();
+                                    let on_in = |c: &str| on_cats.iter().filter(|o| *o == c).count();
                                     ui.add_space(2.0);
                                     ui.columns(2, |c| {
                                         let big = |t: &str| egui::Button::new(egui::RichText::new(t).strong().size(14.5)).min_size(egui::vec2(0.0, 38.0)).fill(theme::accent_dim());
@@ -3993,32 +3950,32 @@ impl Studio {
                                         theme::section(ui, "MarkCam effects");
                                         ui.scope(|ui| {
                                             ui.spacing_mut().item_spacing.y = 0.0;
-                                            if theme::list_row(ui, "Timer, dice, stars", 3).clicked() {
+                                            if theme::list_row(ui, "Timer, dice, stars", 3, fx.tools.timer.is_some() as usize + fx.tools.dice.is_some() as usize + fx.tools.stars_on as usize).clicked() {
                                                 self.fx_page = Some(FxPage::Class);
                                             }
-                                            if theme::list_row(ui, "Opposites (Big / Small, Hot / Cold…)", OPPOSITES.len()).clicked() {
+                                            if theme::list_row(ui, "Opposites (Big / Small, Hot / Cold…)", OPPOSITES.len(), fx.opposite.is_some() as usize).clicked() {
                                                 self.fx_page = Some(FxPage::Opposites);
                                             }
-                                            if theme::list_row(ui, "Christmas & New Year", AnimKind::ALL.iter().filter(|k| k.is_festive()).count()).clicked() {
+                                            if theme::list_row(ui, "Christmas & New Year", AnimKind::ALL.iter().filter(|k| k.is_festive()).count(), fx.anims.iter().filter(|a| a.kind.is_festive()).count()).clicked() {
                                                 self.fx_page = Some(FxPage::Festive);
                                             }
-                                            if theme::list_row(ui, "Weather (Rain, Snow, Storm, Sun…)", AnimKind::ALL.iter().filter(|k| k.is_weather()).count()).clicked() {
+                                            if theme::list_row(ui, "Weather (Rain, Snow, Storm, Sun…)", AnimKind::ALL.iter().filter(|k| k.is_weather()).count(), fx.anims.iter().filter(|a| a.kind.is_weather()).count()).clicked() {
                                                 self.fx_page = Some(FxPage::Weather);
                                             }
-                                            if theme::list_row(ui, "Animated (Fire, Matrix, Stars…)", AnimKind::ALL.iter().filter(|k| !k.is_weather() && !k.is_festive()).count()).clicked() {
+                                            if theme::list_row(ui, "Animated (Fire, Matrix, Stars…)", AnimKind::ALL.iter().filter(|k| !k.is_weather() && !k.is_festive()).count(), fx.anims.iter().filter(|a| !a.kind.is_weather() && !a.kind.is_festive()).count()).clicked() {
                                                 self.fx_page = Some(FxPage::Animated);
                                             }
-                                            if theme::list_row(ui, "Distortions", WarpKind::ALL.len() - 1).clicked() {
+                                            if theme::list_row(ui, "Distortions", WarpKind::ALL.len() - 1, (fx.warp.kind != WarpKind::None) as usize).clicked() {
                                                 self.fx_page = Some(FxPage::Distortion);
                                             }
-                                            if theme::list_row(ui, "Looks (Neon, Electricity, Comic…)", Look::ALL.len() - 1).clicked() {
+                                            if theme::list_row(ui, "Looks (Neon, Electricity, Comic…)", Look::ALL.len() - 1, (fx.look != Look::None) as usize).clicked() {
                                                 self.fx_page = Some(FxPage::Look);
                                             }
-                                            if theme::list_row(ui, "Color filters", Filter::ALL.len() - 1).clicked() {
+                                            if theme::list_row(ui, "Color filters", Filter::ALL.len() - 1, (fx.filter != Filter::None) as usize + (fx.vignette_amount > 0.0) as usize + fx.blur_on as usize).clicked() {
                                                 self.fx_page = Some(FxPage::Filter);
                                             }
                                             let mine = cats.iter().find(|(n, _)| n == library::MY_EFFECTS).map_or(0, |c| c.1);
-                                            if theme::list_row(ui, library::MY_EFFECTS, mine)
+                                            if theme::list_row(ui, library::MY_EFFECTS, mine, on_in(library::MY_EFFECTS))
                                                 .on_hover_text("Your own images and GIF animations. Add with + or drag files onto the window.")
                                                 .clicked()
                                             {
@@ -4027,7 +3984,7 @@ impl Studio {
                                             // MarkCam's own packs (hats, hair, glasses, stickers…).
                                             for name in &own_cats {
                                                 let count = cats.iter().find(|(c, _)| c == name).map_or(0, |c| c.1);
-                                                if count > 0 && theme::list_row(ui, name, count).clicked() {
+                                                if count > 0 && theme::list_row(ui, name, count, on_in(name)).clicked() {
                                                     self.category = Some(name.clone());
                                                 }
                                             }
@@ -4047,7 +4004,7 @@ impl Studio {
                                             ui.spacing_mut().item_spacing.y = 0.0;
                                             for name in &user_cats {
                                                 let count = cats.iter().find(|(c, _)| c == name).map_or(0, |c| c.1);
-                                                let resp = theme::list_row(ui, name, count);
+                                                let resp = theme::list_row(ui, name, count, on_in(name));
                                                 if resp.clicked() {
                                                     self.category = Some(name.clone());
                                                 }
@@ -4083,7 +4040,7 @@ impl Studio {
                                         ui.scope(|ui| {
                                             ui.spacing_mut().item_spacing.y = 0.0;
                                             for (name, count) in others.iter().map(|c| (&c.0, &c.1)) {
-                                                let resp = theme::list_row(ui, name, *count).on_hover_text("Right-click to rename or delete");
+                                                let resp = theme::list_row(ui, name, *count, on_in(name)).on_hover_text("Right-click to rename or delete");
                                                 if resp.clicked() {
                                                     self.category = Some(name.clone());
                                                 }
