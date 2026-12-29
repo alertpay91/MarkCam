@@ -95,6 +95,8 @@ Type: filesandordirs; Name: "{app}\effects\MarkCam"
 Type: filesandordirs; Name: "{app}\tools"
 
 [Code]
+#include "close-app.iss"
+
 // MarkCam's own "Install now" passes /RELAUNCH=1 (see crates\ovc-app\src\selfupdate.rs).
 function Relaunch: Boolean;
 begin
