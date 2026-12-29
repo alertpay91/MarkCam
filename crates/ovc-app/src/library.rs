@@ -32,6 +32,8 @@ pub struct Organization {
     /// Effects with a heart, in the order they got it: `org_key`s, and `fx:…` ids of
     /// whole-picture effects.
     pub favorites: Vec<String>,
+    /// The tabs of the effect list and what is in them.
+    pub layout: crate::groups::Layout,
 }
 
 fn org_path() -> PathBuf {
@@ -181,8 +183,6 @@ impl Item {
 
 pub struct Library {
     items: Arc<Mutex<Vec<Item>>>,
-    /// Categories that come from MarkCam's own packs, in display order.
-    own_categories: Arc<Mutex<Vec<String>>>,
     scanning: Arc<AtomicBool>,
     /// Category → item count, rebuilt when a scan finishes.
     categories: Vec<(String, usize)>,
@@ -198,9 +198,8 @@ impl Library {
     pub fn start() -> Self {
         let items = Arc::new(Mutex::new(Vec::new()));
         let scanning = Arc::new(AtomicBool::new(true));
-        let own_categories = Arc::new(Mutex::new(Vec::new()));
         std::thread::spawn({
-            let (items, scanning, own) = (items.clone(), scanning.clone(), own_categories.clone());
+            let (items, scanning) = (items.clone(), scanning.clone());
             move || {
                 let mut found = Vec::new();
                 // MarkCam's own packs: one folder per category.
@@ -212,10 +211,6 @@ impl Library {
                         // "01 Hats" → "Hats": a number prefix only sets the order.
                         let shown = name.trim_start_matches(|c: char| c.is_ascii_digit()).trim().to_string();
                         found.extend(ovc_mcam::list_images_in_dir(&cat, &shown).into_iter().map(Item::new));
-                        let mut o = own.lock().unwrap();
-                        if !o.contains(&shown) {
-                            o.push(shown);
-                        }
                     }
                 }
                 // The user's own images / GIFs / videos.
@@ -225,12 +220,7 @@ impl Library {
                 scanning.store(false, Ordering::SeqCst);
             }
         });
-        Library { items, own_categories, scanning, categories: Vec::new(), seen_len: usize::MAX, imported: Vec::new(), org: Organization::load() }
-    }
-
-    /// Categories of MarkCam's own effects.
-    pub fn own_categories(&self) -> Vec<String> {
-        self.own_categories.lock().unwrap().clone()
+        Library { items, scanning, categories: Vec::new(), seen_len: usize::MAX, imported: Vec::new(), org: Organization::load() }
     }
 
     pub fn scanning(&self) -> bool {
@@ -395,6 +385,27 @@ impl Library {
         Ok(())
     }
 
+    pub fn layout(&self) -> &crate::groups::Layout {
+        &self.org.layout
+    }
+
+    /// Change the tabs of the effect list. `known`: every row there is.
+    pub fn edit_layout(&mut self, known: &[String], f: impl FnOnce(&mut crate::groups::Layout)) {
+        self.org.layout.groups = self.org.layout.full(known);
+        f(&mut self.org.layout);
+        self.changed();
+    }
+
+    /// The row of a category (by the name it is shown under) in the effect list. It stays the
+    /// same when one of MarkCam's categories is renamed.
+    pub fn row_id(&self, shown: &str) -> String {
+        if self.is_user_category(shown) {
+            return format!("own:{shown}");
+        }
+        let orig = self.org.renamed.iter().find(|(_, v)| *v == shown).map_or(shown, |(k, _)| k);
+        format!("cat:{orig}")
+    }
+
     fn changed(&mut self) {
         self.org.save();
         self.seen_len = usize::MAX;
@@ -427,6 +438,13 @@ impl Library {
             for c in self.org.categories.iter_mut().filter(|c| *c == old) {
                 *c = new.to_string();
             }
+            let (from, to) = (format!("own:{old}"), format!("own:{new}"));
+            for r in self.org.layout.groups.iter_mut().flat_map(|g| &mut g.rows).filter(|r| **r == from) {
+                *r = to.clone();
+            }
+            if self.org.layout.hidden.remove(&from) {
+                self.org.layout.hidden.insert(to);
+            }
         } else {
             // A built-in category: remember the new name for its original one.
             let orig = self.org.renamed.iter().find(|(_, v)| *v == old).map(|(k, _)| k.clone()).unwrap_or_else(|| old.to_string());
@@ -449,6 +467,9 @@ impl Library {
         if self.is_user_category(name) {
             self.org.categories.retain(|c| c != name);
             self.org.moves.retain(|_, v| v != name);
+            let row = format!("own:{name}");
+            self.org.layout.groups.iter_mut().for_each(|g| g.rows.retain(|r| *r != row));
+            self.org.layout.hidden.remove(&row);
         } else {
             for it in self.in_category(name) {
                 self.org.hidden.insert(it.org_key.clone());

@@ -18,7 +18,9 @@ pub enum PicFx {
     Blur,
     Timer,
     Dice,
+    Wheel,
     Stars,
+    Card,
     Banner,
     /// The word from Learn words.
     Word,
@@ -36,22 +38,24 @@ impl PicFx {
             PicFx::Blur => "Blur".into(),
             PicFx::Timer => "Timer".into(),
             PicFx::Dice => "Dice".into(),
+            PicFx::Wheel => "Number wheel".into(),
+            PicFx::Card => "End-of-lesson card".into(),
             PicFx::Stars => "Rewards".into(),
             PicFx::Banner => "Name banner".into(),
             PicFx::Word => "Learn words".into(),
         }
     }
 
-    fn icon(self) -> theme::ChipIcon {
+    pub fn icon(self) -> theme::ChipIcon {
         match self {
             PicFx::Anim(_) => theme::ChipIcon::Sparkle,
             PicFx::Warp(_) => theme::ChipIcon::Wave,
             PicFx::Look(_) | PicFx::Filter(_) | PicFx::Vignette(_) | PicFx::Blur => theme::ChipIcon::Tone,
-            PicFx::Opposite(..) | PicFx::Timer | PicFx::Dice | PicFx::Stars | PicFx::Banner | PicFx::Word => theme::ChipIcon::Sign,
+            PicFx::Opposite(..) | PicFx::Timer | PicFx::Dice | PicFx::Wheel | PicFx::Stars | PicFx::Card | PicFx::Banner | PicFx::Word => theme::ChipIcon::Sign,
         }
     }
 
-    /// Its name in the settings (favorites, hidden effects); a timer and a word aren't remembered.
+    /// Its name in the settings (favorites, hidden effects); a timer, a word and a card aren't remembered.
     pub fn id(self) -> Option<String> {
         Some(match self {
             PicFx::Opposite(i, j) => format!("fx:opposite:{i}:{j}"),
@@ -62,24 +66,26 @@ impl PicFx {
             PicFx::Vignette(_) => "fx:vignette".into(),
             PicFx::Blur => "fx:blur".into(),
             PicFx::Dice => "fx:dice".into(),
+            PicFx::Wheel => "fx:wheel".into(),
             PicFx::Stars => "fx:stars".into(),
             PicFx::Banner => "fx:banner".into(),
-            PicFx::Timer | PicFx::Word => return None,
+            PicFx::Timer | PicFx::Word | PicFx::Card => return None,
         })
     }
 
     pub fn from_id(id: &str) -> Option<PicFx> {
-        if !id.starts_with("fx:") {
-            return None;
-        }
+        PicFx::all().filter(|_| id.starts_with("fx:")).find(|p| p.id().as_deref() == Some(id))
+    }
+
+    /// All that have an id.
+    pub fn all() -> impl Iterator<Item = PicFx> {
         (0..OPPOSITES.len())
             .flat_map(|i| [PicFx::Opposite(i, 0), PicFx::Opposite(i, 1)])
             .chain(AnimKind::ALL.into_iter().map(PicFx::Anim))
             .chain(WarpKind::ALL.into_iter().filter(|k| *k != WarpKind::None).map(PicFx::Warp))
             .chain(Look::ALL.into_iter().filter(|k| *k != Look::None).map(PicFx::Look))
             .chain(Filter::ALL.into_iter().filter(|k| *k != Filter::None).map(PicFx::Filter))
-            .chain([PicFx::Vignette(0.5), PicFx::Blur, PicFx::Dice, PicFx::Stars, PicFx::Banner])
-            .find(|p| p.id().as_deref() == Some(id))
+            .chain([PicFx::Vignette(0.5), PicFx::Blur, PicFx::Dice, PicFx::Wheel, PicFx::Stars, PicFx::Banner])
     }
 
     /// The same effect (whatever its amount).
@@ -142,6 +148,12 @@ pub fn on_picture(fx: &Fx) -> Vec<PicFx> {
     }
     if fx.tools.dice.is_some() {
         v.push(PicFx::Dice);
+    }
+    if fx.tools.wheel.on {
+        v.push(PicFx::Wheel);
+    }
+    if fx.tools.card.shown.is_some() {
+        v.push(PicFx::Card);
     }
     if fx.tools.stars_on {
         v.push(PicFx::Stars);
@@ -267,6 +279,8 @@ impl Studio {
                 });
             }
             PicFx::Dice => fx.tools.dice = None,
+            PicFx::Wheel => fx.tools.wheel.on = false,
+            PicFx::Card => fx.tools.card.shown = None,
             PicFx::Word => fx.clear_word(),
             PicFx::Stars => fx.tools.stars_on = false,
             PicFx::Banner => {
@@ -285,7 +299,7 @@ impl Studio {
         }
     }
 
-    fn pic_on(&mut self, fx: &mut Fx, p: PicFx, ctx: &egui::Context) {
+    pub fn pic_on(&mut self, fx: &mut Fx, p: PicFx, ctx: &egui::Context) {
         // What it replaces stays in the list, hidden.
         for o in on_picture(fx).into_iter().filter(|o| p.replaces(*o)) {
             self.pic_off(fx, o, true, ctx);
@@ -311,6 +325,8 @@ impl Studio {
                 }
             }
             PicFx::Dice => fx.tools.roll(),
+            PicFx::Wheel => fx.tools.wheel.on = true,
+            PicFx::Card => fx.tools.card.shown = Some(std::time::Instant::now()),
             PicFx::Word => self.word_again(),
             PicFx::Stars => fx.tools.stars_on = true,
             PicFx::Banner => self.toggle_banner(fx, ctx),
@@ -447,7 +463,7 @@ impl Studio {
         }
     }
 
-    fn remove_pic(&mut self, fx: &mut Fx, p: PicFx, ctx: &egui::Context) {
+    pub fn remove_pic(&mut self, fx: &mut Fx, p: PicFx, ctx: &egui::Context) {
         if on_picture(fx).iter().any(|o| o.same(p)) {
             self.pic_off(fx, p, false, ctx);
         }
@@ -503,7 +519,7 @@ impl Studio {
                             }
                             Fav::Pic(p) => {
                                 let is_on = on.iter().any(|o| o.same(*p));
-                                let (resp, heart) = theme::icon_tile(ui, tile, p.icon(), &p.name(), is_on);
+                                let (resp, heart) = theme::icon_tile(ui, tile, p.icon(), &p.name(), is_on, true);
                                 if resp.clicked() {
                                     if is_on {
                                         self.remove_pic(fx, *p, ctx);

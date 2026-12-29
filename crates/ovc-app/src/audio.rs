@@ -102,6 +102,8 @@ pub struct Controls {
     /// Volumes, f32 bits.
     pub mic_gain: AtomicU32,
     pub media_gain: AtomicU32,
+    /// Class sounds (`sounds`).
+    pub sfx_gain: AtomicU32,
     /// Also play the media sound on the default speakers / headphones.
     pub monitor: AtomicBool,
     /// Peak levels of the last block (f32 bits), for meters.
@@ -119,6 +121,7 @@ impl Controls {
             mic_on: AtomicBool::new(true),
             mic_gain: AtomicU32::new(1.0f32.to_bits()),
             media_gain: AtomicU32::new(0.8f32.to_bits()),
+            sfx_gain: AtomicU32::new(0.6f32.to_bits()),
             monitor: AtomicBool::new(true),
             mic_level: AtomicU32::new(0),
             media_level: AtomicU32::new(0),
@@ -856,11 +859,13 @@ mod imp {
                         };
                         Controls::set(&c.media_level, peak(&media) * media_g);
                         Controls::set(&c.mic_level, if mic_on { peak(&micv) * mic_g } else { 0.0 });
-                        spk_q.extend(monitor_chunk(&media, media_g, monitor, n));
+                        // Class sounds: the teacher always hears them too.
+                        let sfx = crate::sounds::take(n, Controls::get(&c.sfx_gain));
+                        spk_q.extend(crate::sounds::add(monitor_chunk(&media, media_g, monitor, n), &sfx));
                         (0..n)
                             .map(|i| {
                                 let m = if mic_on { micv.get(i).copied().unwrap_or(0.0) * mic_g } else { 0.0 };
-                                (m + media.get(i).copied().unwrap_or(0.0) * media_g).clamp(-1.0, 1.0)
+                                (m + media.get(i).copied().unwrap_or(0.0) * media_g + sfx.get(i).copied().unwrap_or(0.0)).clamp(-1.0, 1.0)
                             })
                             .collect()
                     });
@@ -873,7 +878,8 @@ mod imp {
                         r.drain(..k).collect()
                     };
                     Controls::set(&c.media_level, peak(&media) * media_g);
-                    spk_q.extend(monitor_chunk(&media, media_g, monitor, n));
+                    let sfx = crate::sounds::take(n, Controls::get(&c.sfx_gain));
+                    spk_q.extend(crate::sounds::add(monitor_chunk(&media, media_g, monitor, n), &sfx));
                 }
 
                 // 3. Speakers.
@@ -1128,9 +1134,10 @@ mod imp {
                 r.drain(..k).collect()
             };
             Controls::set(&c.media_level, peak(&media) * media_g);
+            let sfx = crate::sounds::take(n, Controls::get(&c.sfx_gain));
             Controls::set(&c.mic_level, if mic_on && have_mic { peak(&micv) * mic_g } else { 0.0 });
             for i in 0..n {
-                let m = media.get(i).copied().unwrap_or(0.0) * media_g;
+                let m = media.get(i).copied().unwrap_or(0.0) * media_g + sfx.get(i).copied().unwrap_or(0.0);
                 let v = if mic_on { micv[i] * mic_g } else { 0.0 };
                 out[i] = (v + m).clamp(-1.0, 1.0);
             }
@@ -1138,7 +1145,7 @@ mod imp {
                 feed(cb, &out);
             }
             if let Some(s) = &spk {
-                let chunk = monitor_chunk(&media, media_g, monitor, n);
+                let chunk = crate::sounds::add(monitor_chunk(&media, media_g, monitor, n), &sfx);
                 if !chunk.is_empty() {
                     feed(s, &chunk);
                 }

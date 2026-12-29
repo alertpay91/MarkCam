@@ -61,6 +61,10 @@ pub struct Tools {
     pub reward_right: bool,
     pub hidden: Option<rewards::Hidden>,
     art: rewards::Art,
+    pub wheel: crate::wheel::Wheel,
+    pub card: crate::card::Card,
+    /// Rewards make a sound.
+    pub sound: bool,
     /// When the last star was given.
     starred: Option<Instant>,
     /// Fraction of the width trimmed off each side by a 4:3 app (see `banner::Live`).
@@ -86,6 +90,9 @@ impl Default for Tools {
             reward_right: true,
             hidden: None,
             art: Default::default(),
+            wheel: Default::default(),
+            card: crate::card::Card { with_stars: true, ..Default::default() },
+            sound: false,
             starred: None,
             inset_x: 0.0,
             seed,
@@ -99,7 +106,7 @@ impl Default for Tools {
 impl Tools {
     /// Anything to draw.
     pub fn active(&self) -> bool {
-        self.timer.is_some() || self.dice.is_some() || self.stars_on
+        self.timer.is_some() || self.dice.is_some() || self.stars_on || self.wheel.on || self.card.shown.is_some()
     }
 
     fn random(&mut self) -> u32 {
@@ -165,6 +172,11 @@ impl Tools {
         }
     }
 
+    pub fn spin(&mut self) {
+        let r = self.random();
+        self.wheel.spin(r);
+    }
+
     pub fn roll(&mut self) {
         let faces = (0..self.dice_count.clamp(1, 2)).map(|_| self.die()).collect();
         self.dice = Some(Dice { rolled: Instant::now(), faces });
@@ -175,6 +187,9 @@ impl Tools {
         if self.stars < self.goal {
             self.stars += 1;
             self.starred = Some(Instant::now());
+            if self.sound {
+                crate::sounds::play(if self.stars == self.goal { crate::sounds::Sound::TaDa } else { crate::sounds::Sound::Star });
+            }
         }
     }
 
@@ -190,17 +205,32 @@ impl Tools {
         let hf = h as f32;
         let edge = w as f32 * (0.025 + self.inset_x.clamp(0.0, 0.2));
         self.draw_timer(frame, w, h, w as f32 - edge, hf);
-        // A big reward stands in the bottom corner: the dice move over.
+        // A big reward and the wheel stand in the bottom corners, side by side when they
+        // share one; the dice come next to them.
+        let (mut l, mut r, gap) = (edge, w as f32 - edge, hf * 0.02);
+        let mut place = |width: f32, right: bool| {
+            if right {
+                r -= width + gap;
+                r + gap + width * 0.5
+            } else {
+                l += width + gap;
+                l - gap - width * 0.5
+            }
+        };
         let big = if self.stars_on { self.reward.width() * hf } else { 0.0 };
-        let shift = if big > 0.0 && self.reward_right { big + hf * 0.02 } else { 0.0 };
-        self.draw_dice(frame, w, h, w as f32 - edge - shift, hf);
         if big > 0.0 {
-            let cx = if self.reward_right { w as f32 - edge - big * 0.5 } else { edge + big * 0.5 };
+            let cx = place(big, self.reward_right);
             let state = rewards::State { count: self.stars, goal: self.goal, since: self.starred.map_or(9.0, |s| s.elapsed().as_secs_f32()) };
             self.art.draw(self.reward, frame, (w, h), cx, state, self.hidden.as_ref());
         } else {
             self.draw_stars(frame, w, h, edge, hf);
         }
+        if self.wheel.on {
+            let cx = place(crate::wheel::SIZE * hf, self.wheel.right);
+            self.wheel.draw(frame, w, h, cx);
+        }
+        self.draw_dice(frame, w, h, r, hf);
+        self.card.draw(frame, w, h, self.stars, self.goal);
     }
 
     /// Top right: a round clock with the time and a ring running out.

@@ -450,7 +450,7 @@ pub fn draw_tile_heart(p: &egui::Painter, heart: &egui::Response, hot: bool, fav
 
 /// A whole-picture effect as a tile among the favorites: its icon, name and heart. Returns the
 /// tile and whether the heart was clicked.
-pub fn icon_tile(ui: &mut egui::Ui, w: f32, icon: ChipIcon, name: &str, on: bool) -> (egui::Response, bool) {
+pub fn icon_tile(ui: &mut egui::Ui, w: f32, icon: ChipIcon, name: &str, on: bool, fav: bool) -> (egui::Response, bool) {
     let img_h = w * 0.72;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, img_h + 24.0), egui::Sense::click());
     let heart = tile_heart(ui, rect, &resp);
@@ -463,7 +463,7 @@ pub fn icon_tile(ui: &mut egui::Ui, w: f32, icon: ChipIcon, name: &str, on: bool
         chip_icon(p, egui::pos2(rect.center().x, rect.min.y + img_h * 0.55), icon, accent());
         let g = one_line(ui, name, 11.5, w - 10.0, text());
         p.galley(egui::pos2(rect.center().x - g.size().x / 2.0, rect.max.y - 19.0), g, text());
-        draw_tile_heart(p, &heart, resp.hovered(), true);
+        draw_tile_heart(p, &heart, resp.hovered(), fav);
     }
     let tip = format!("{name}\nClick to turn {}", if on { "off" } else { "on" });
     (resp.on_hover_text(tip), heart.clicked())
@@ -494,7 +494,7 @@ pub fn word_tile(ui: &mut egui::Ui, w: f32, thumb: Option<(egui::TextureId, egui
 }
 
 /// Text cut with … to fit.
-fn one_line(ui: &egui::Ui, s: &str, size: f32, max_width: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
+pub fn one_line(ui: &egui::Ui, s: &str, size: f32, max_width: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple_singleline(s.to_string(), FontId::proportional(size), color);
     job.wrap = egui::text::TextWrapping { max_width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
     ui.fonts(|f| f.layout_job(job))

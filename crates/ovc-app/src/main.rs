@@ -43,6 +43,10 @@ mod video;
 mod voice;
 mod words;
 mod rewards;
+mod card;
+mod groups;
+mod sounds;
+mod wheel;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1034,6 +1038,9 @@ enum CatDialog {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum FxPage {
     Words,
+    Rewards,
+    Sounds,
+    Card,
     Class,
     Opposites,
     Festive,
@@ -1044,21 +1051,6 @@ enum FxPage {
     Filter,
 }
 
-impl FxPage {
-    fn title(self) -> &'static str {
-        match self {
-            FxPage::Words => "Learn words",
-            FxPage::Class => "Timer, dice, rewards",
-            FxPage::Opposites => "Opposites",
-            FxPage::Festive => "Christmas & New Year",
-            FxPage::Weather => "Weather",
-            FxPage::Animated => "Animated",
-            FxPage::Distortion => "Distortions",
-            FxPage::Look => "Looks",
-            FxPage::Filter => "Color filters",
-        }
-    }
-}
 
 /// Timer / dice / stars, the opposite's word and the name banner, on top of everything.
 fn draw_signs(tools: &mut classtools::Tools, word: &mut Option<banner::Live>, name: &mut Option<banner::Live>, frame: &mut [u8], w: u32, h: u32) {
@@ -1152,7 +1144,33 @@ fn class_tools_ui(ui: &mut egui::Ui, tools: &mut classtools::Tools) {
             }
         });
     });
-    theme::section(ui, "Rewards");
+    theme::section(ui, "Number wheel");
+    theme::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            let spin = egui::Button::new(egui::RichText::new("Spin").strong().size(15.0)).fill(theme::accent_dim());
+            if ui.add_enabled(!tools.wheel.spinning(), spin).clicked() {
+                tools.spin();
+            }
+            for n in [6, 10, 12, 20] {
+                if ui.selectable_label(tools.wheel.max == n, format!("1–{n}")).clicked() && tools.wheel.max != n {
+                    tools.wheel.set_max(n);
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut tools.wheel.on, "Show");
+            ui.checkbox(&mut tools.wheel.right, "Right side");
+            if ui.button("Start over").on_hover_text("All numbers are in again").clicked() {
+                tools.wheel.start_over();
+            }
+        });
+        ui.label(egui::RichText::new(format!("No number comes twice until all have come up. Left: {}", tools.wheel.left())).color(theme::text_dim()));
+    });
+    ui.label(egui::RichText::new("They read normally for the class with Mirror on too.").small().color(theme::text_dim()));
+}
+
+/// Stars, jar, rocket, hidden picture.
+fn rewards_ui(ui: &mut egui::Ui, tools: &mut classtools::Tools) {
     theme::card(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             for k in rewards::Kind::ALL {
@@ -1183,6 +1201,7 @@ fn class_tools_ui(ui: &mut egui::Ui, tools: &mut classtools::Tools) {
             if tools.reward != rewards::Kind::Stars {
                 ui.checkbox(&mut tools.reward_right, "Right side");
             }
+            ui.checkbox(&mut tools.sound, "Sound").on_hover_text("A sparkle for each one, a fanfare at the end");
         });
         if let Some(h) = tools.hidden.as_ref().filter(|h| tools.reward == rewards::Kind::Picture && !h.word.is_empty()) {
             ui.label(egui::RichText::new(format!("Behind it: {} (only you see this)", h.word)).color(theme::text_dim()));
@@ -1194,7 +1213,8 @@ fn class_tools_ui(ui: &mut egui::Ui, tools: &mut classtools::Tools) {
 /// One whole-picture effects page (Effects tab).
 fn picture_fx_ui(ui: &mut egui::Ui, fx: &mut Fx, page: FxPage, have_face_models: bool) {
     match page {
-        FxPage::Words => {} // `Studio::words_ui`
+        FxPage::Words | FxPage::Sounds | FxPage::Card => {} // `Studio::…_ui`
+        FxPage::Rewards => rewards_ui(ui, &mut fx.tools),
         FxPage::Class => class_tools_ui(ui, &mut fx.tools),
         FxPage::Opposites => opposites_ui(ui, fx),
         FxPage::Festive | FxPage::Weather | FxPage::Animated => {
@@ -2121,6 +2141,16 @@ struct Studio {
     pics: Vec<(active::PicFx, bool)>,
     /// The Learn words page.
     lesson: words::Lesson,
+    /// The effect list: open tab, being edited, a row being dragged / renamed, the open
+    /// tab's name as typed, and the tab a new category goes into.
+    fx_group: String,
+    edit_list: bool,
+    row_dragged: bool,
+    row_name: Option<(String, String)>,
+    tab_name: Option<(String, String)>,
+    new_in: Option<String>,
+    /// OVC_TEST_DRAG=x1,y1>x2,y2: a drag after the test clicks.
+    test_drag: Vec<f32>,
     /// What "Hide all" hid: how many placed effects there were, which were on, and the
     /// whole-picture ones.
     hid_all: Option<(usize, Vec<usize>, Vec<active::PicFx>)>,
@@ -2281,6 +2311,13 @@ impl Studio {
             pics: Vec::new(),
             hid_all: None,
             lesson: Default::default(),
+            fx_group: String::new(),
+            edit_list: false,
+            row_dragged: false,
+            row_name: None,
+            tab_name: None,
+            new_in: None,
+            test_drag: std::env::var("OVC_TEST_DRAG").ok().map(|s| s.split([',', '>']).filter_map(|v| v.trim().parse().ok()).collect()).unwrap_or_default(),
             placed: Default::default(),
             off_timer: None,
             camctl_tried: None,
@@ -2355,7 +2392,7 @@ impl Studio {
         }
         // Testing aid: OVC_FX_PAGE=words|class|opposites|festive|weather|animated|distortion|look|filter opens that page.
         s.fx_page = std::env::var("OVC_FX_PAGE").ok().and_then(|p| {
-            [FxPage::Words, FxPage::Class, FxPage::Opposites, FxPage::Festive, FxPage::Weather, FxPage::Animated, FxPage::Distortion, FxPage::Look, FxPage::Filter]
+            [FxPage::Words, FxPage::Rewards, FxPage::Sounds, FxPage::Card, FxPage::Class, FxPage::Opposites, FxPage::Festive, FxPage::Weather, FxPage::Animated, FxPage::Distortion, FxPage::Look, FxPage::Filter]
                 .into_iter()
                 .find(|f| format!("{f:?}").eq_ignore_ascii_case(&p))
         });
@@ -2490,7 +2527,11 @@ impl Studio {
             self.banner_sel = c.banner_sel.min(self.banners.len() - 1);
         }
         (self.lesson.hint, self.lesson.zh, self.lesson.right) = (c.word_hint, c.word_zh, c.word_right);
-        (fx.tools.reward, fx.tools.reward_right) = (c.reward, c.reward_right);
+        (fx.tools.reward, fx.tools.reward_right, fx.tools.sound) = (c.reward, c.reward_right, c.reward_sound);
+        fx.tools.wheel.set_max(c.wheel_max);
+        fx.tools.wheel.right = c.wheel_right;
+        self.fx_group = c.fx_group.clone();
+        audio::Controls::set(&self.audio_ctl.sfx_gain, c.sfx_gain);
         self.my_name = c.my_name.clone();
         // Someone who made their own name banner has already told us their name.
         if self.my_name.is_empty() && self.banners[self.banner_sel] != banner::BannerDef::default() {
@@ -2996,6 +3037,11 @@ impl Studio {
             word_right: self.lesson.right,
             reward: fx.tools.reward,
             reward_right: fx.tools.reward_right,
+            reward_sound: fx.tools.sound,
+            wheel_max: fx.tools.wheel.max,
+            wheel_right: fx.tools.wheel.right,
+            sfx_gain: audio::Controls::get(&self.audio_ctl.sfx_gain),
+            fx_group: self.fx_group.clone(),
         }
     }
 
@@ -3278,7 +3324,24 @@ impl eframe::App for Studio {
     /// there one after another, before OVC_SCREENSHOT takes its picture. OVC_TEST_TYPE is
     /// typed after the last click.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if self.test_clicks.is_empty() || self.last_processed < 60 {
+        if self.last_processed < 60 {
+            return;
+        }
+        if let (true, &[x1, y1, x2, y2]) = (self.test_clicks.is_empty(), &self.test_drag[..]) {
+            self.test_wait += 1;
+            let k = ((self.test_wait as f32 - 10.0) / 40.0).clamp(0.0, 1.0);
+            let pos = egui::pos2(x1 + (x2 - x1) * k, y1 + (y2 - y1) * k);
+            raw.events.retain(|e| !matches!(e, egui::Event::PointerGone | egui::Event::PointerMoved(_)));
+            raw.events.push(egui::Event::PointerMoved(pos));
+            if self.test_wait == 6 || self.test_wait == 60 {
+                raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: self.test_wait == 6, modifiers: Default::default() });
+            }
+            if self.test_wait > 62 {
+                self.test_drag.clear();
+            }
+            return;
+        }
+        if self.test_clicks.is_empty() {
             return;
         }
         self.test_wait += 1;
@@ -3292,6 +3355,9 @@ impl eframe::App for Studio {
             6 => raw.events.push(button(true)),
             7 => raw.events.push(button(false)),
             12 if self.test_clicks.len() == 1 => raw.events.extend(std::env::var("OVC_TEST_TYPE").ok().map(egui::Event::Text)),
+            20 if self.test_clicks.len() == 1 && std::env::var_os("OVC_TEST_ENTER").is_some() => {
+                raw.events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+            }
             60 => {
                 self.test_wait = 0;
                 self.test_clicks.remove(0);
@@ -3903,9 +3969,12 @@ impl Studio {
                                     return;
                                 }
                             }
+                            // Weather, looks, pages… are found too.
+                            let found = if query.is_empty() { Default::default() } else { self.search_pics(&query) };
                             let shown: Option<(String, Vec<library::Item>)> = if !query.is_empty() {
                                 let r = self.lib.search(&query);
-                                Some((format!("{} results for “{query}”", r.len()), r))
+                                let n = r.len() + found.0.len() + found.1.len();
+                                Some((format!("{n} results for “{query}”"), r))
                             } else {
                                 self.category.clone().map(|c| (c.clone(), self.lib.in_category(&c)))
                             };
@@ -3915,11 +3984,19 @@ impl Studio {
                                     if ui.small_button("‹ All").clicked() {
                                         self.fx_page = None;
                                     }
-                                    ui.label(egui::RichText::new(page.title()).strong());
+                                    let title = groups::PAGES.iter().find(|p| p.page == page).map(|p| self.lib.layout().page_name(p));
+                                    ui.label(egui::RichText::new(title.unwrap_or_default()).strong());
                                 });
                                 ui.add_space(4.0);
                                 if page == FxPage::Words {
                                     self.words_ui(ui, fx);
+                                    return;
+                                }
+                                if matches!(page, FxPage::Sounds | FxPage::Card) {
+                                    egui::ScrollArea::vertical().id_salt("class-page").auto_shrink([false, false]).show(ui, |ui| match page {
+                                        FxPage::Sounds => self.sounds_ui(ui),
+                                        _ => self.card_ui(ui, fx),
+                                    });
                                     return;
                                 }
                                 egui::ScrollArea::vertical().id_salt("fx-page").auto_shrink([false, false]).show(ui, |ui| {
@@ -3975,7 +4052,35 @@ impl Studio {
                                         let avail = ui.available_width();
                                         let cols = ((avail + gap) / (104.0 + gap)).floor().max(2.0) as usize;
                                         let tile = (avail - gap * (cols as f32 - 1.0)) / cols as f32;
+                                        for (name, page) in &found.0 {
+                                            let (count, on) = groups::page_counts(*page, fx);
+                                            if theme::list_row(ui, name, count, on).clicked() {
+                                                self.query.clear();
+                                                self.category = None;
+                                                self.fx_page = Some(*page);
+                                            }
+                                        }
                                         ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+                                        let on = active::on_picture(fx);
+                                        for row in found.1.chunks(cols) {
+                                            ui.horizontal(|ui| {
+                                                for p in row {
+                                                    let is_on = on.iter().any(|o| o.same(*p));
+                                                    let id = p.id().unwrap_or_default();
+                                                    let (resp, heart) = theme::icon_tile(ui, tile, p.icon(), &p.name(), is_on, self.lib.is_favorite(&id));
+                                                    if heart {
+                                                        self.lib.toggle_favorite(&id);
+                                                    }
+                                                    if resp.clicked() {
+                                                        if is_on {
+                                                            self.remove_pic(fx, *p, ctx);
+                                                        } else {
+                                                            self.pic_on(fx, *p, ctx);
+                                                        }
+                                                    }
+                                                }
+                                            });
+                                        }
                                         for row in items.chunks(cols) {
                                             ui.horizontal(|ui| {
                                                 for it in row {
@@ -4038,7 +4143,7 @@ impl Studio {
                                                 }
                                             });
                                         }
-                                        if items.is_empty() {
+                                        if items.is_empty() && found.0.is_empty() && found.1.is_empty() {
                                             ui.label(egui::RichText::new("Nothing found.").color(theme::text_dim()));
                                         }
                                     });
@@ -4050,11 +4155,6 @@ impl Studio {
                                             ui.label(egui::RichText::new("Indexing effects…").color(theme::text_dim()));
                                         });
                                     }
-                                    let cats: Vec<(String, usize)> = self.lib.categories().to_vec();
-                                    let own_cats = self.lib.own_categories();
-                                    // How many effects of each category are on the picture.
-                                    let on_cats: Vec<String> = fx.overlays.iter().filter(|o| o.on).filter_map(|o| self.lib.category_of_key(o.thumb_key.as_deref()?)).collect();
-                                    let on_in = |c: &str| on_cats.iter().filter(|o| *o == c).count();
                                     ui.add_space(2.0);
                                     ui.columns(2, |c| {
                                         let big = |t: &str| egui::Button::new(egui::RichText::new(t).strong().size(14.5)).min_size(egui::vec2(0.0, 38.0)).fill(theme::accent_dim());
@@ -4065,133 +4165,8 @@ impl Studio {
                                             self.tab = Tab::Banner;
                                         }
                                     });
-                                    // The whole home page scrolls (a short window hid the last categories).
-                                    egui::ScrollArea::vertical().id_salt("effects-home").auto_shrink([false, false]).show(ui, |ui| {
-                                        theme::section(ui, "MarkCam effects");
-                                        ui.scope(|ui| {
-                                            ui.spacing_mut().item_spacing.y = 0.0;
-                                            let topics = words::TOPICS.iter().map(|t| t.1.len()).sum();
-                                            if theme::list_row(ui, "Learn words (Animals, Food, Feelings…)", topics, fx.word_on as usize).clicked() {
-                                                self.fx_page = Some(FxPage::Words);
-                                            }
-                                            if theme::list_row(ui, "Timer, dice, rewards", 3, fx.tools.timer.is_some() as usize + fx.tools.dice.is_some() as usize + fx.tools.stars_on as usize).clicked() {
-                                                self.fx_page = Some(FxPage::Class);
-                                            }
-                                            if theme::list_row(ui, "Opposites (Big / Small, Hot / Cold…)", OPPOSITES.len(), fx.opposite.is_some() as usize).clicked() {
-                                                self.fx_page = Some(FxPage::Opposites);
-                                            }
-                                            if theme::list_row(ui, "Christmas & New Year", AnimKind::ALL.iter().filter(|k| k.is_festive()).count(), fx.anims.iter().filter(|a| a.kind.is_festive()).count()).clicked() {
-                                                self.fx_page = Some(FxPage::Festive);
-                                            }
-                                            if theme::list_row(ui, "Weather (Rain, Snow, Storm, Sun…)", AnimKind::ALL.iter().filter(|k| k.is_weather()).count(), fx.anims.iter().filter(|a| a.kind.is_weather()).count()).clicked() {
-                                                self.fx_page = Some(FxPage::Weather);
-                                            }
-                                            if theme::list_row(ui, "Animated (Fire, Matrix, Stars…)", AnimKind::ALL.iter().filter(|k| !k.is_weather() && !k.is_festive()).count(), fx.anims.iter().filter(|a| !a.kind.is_weather() && !a.kind.is_festive()).count()).clicked() {
-                                                self.fx_page = Some(FxPage::Animated);
-                                            }
-                                            if theme::list_row(ui, "Distortions", WarpKind::ALL.len() - 1, (fx.warp.kind != WarpKind::None) as usize).clicked() {
-                                                self.fx_page = Some(FxPage::Distortion);
-                                            }
-                                            if theme::list_row(ui, "Looks (Neon, Electricity, Comic…)", Look::ALL.len() - 1, (fx.look != Look::None) as usize).clicked() {
-                                                self.fx_page = Some(FxPage::Look);
-                                            }
-                                            if theme::list_row(ui, "Color filters", Filter::ALL.len() - 1, (fx.filter != Filter::None) as usize + (fx.vignette_amount > 0.0) as usize + fx.blur_on as usize).clicked() {
-                                                self.fx_page = Some(FxPage::Filter);
-                                            }
-                                            let mine = cats.iter().find(|(n, _)| n == library::MY_EFFECTS).map_or(0, |c| c.1);
-                                            if theme::list_row(ui, library::MY_EFFECTS, mine, on_in(library::MY_EFFECTS))
-                                                .on_hover_text("Your own images and GIF animations. Add with + or drag files onto the window.")
-                                                .clicked()
-                                            {
-                                                self.category = Some(library::MY_EFFECTS.into());
-                                            }
-                                            // MarkCam's own packs (hats, hair, glasses, stickers…).
-                                            for name in &own_cats {
-                                                let count = cats.iter().find(|(c, _)| c == name).map_or(0, |c| c.1);
-                                                if count > 0 && theme::list_row(ui, name, count, on_in(name)).clicked() {
-                                                    self.category = Some(name.clone());
-                                                }
-                                            }
-                                        });
-                                        ui.add_space(6.0);
-                                        // Your own categories (right-click to rename / delete).
-                                        ui.horizontal(|ui| {
-                                            theme::section(ui, "My categories");
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                if ui.small_button("+ New category").clicked() {
-                                                    cat_action = Some(CatAction::New(None));
-                                                }
-                                            });
-                                        });
-                                        let user_cats: Vec<String> = self.lib.user_categories().to_vec();
-                                        ui.scope(|ui| {
-                                            ui.spacing_mut().item_spacing.y = 0.0;
-                                            for name in &user_cats {
-                                                let count = cats.iter().find(|(c, _)| c == name).map_or(0, |c| c.1);
-                                                let resp = theme::list_row(ui, name, count, on_in(name));
-                                                if resp.clicked() {
-                                                    self.category = Some(name.clone());
-                                                }
-                                                resp.context_menu(|ui| {
-                                                    if ui.button("Rename…").clicked() {
-                                                        cat_action = Some(CatAction::Rename(name.clone()));
-                                                        ui.close_menu();
-                                                    }
-                                                    if ui.button("Delete (effects go back)").clicked() {
-                                                        cat_action = Some(CatAction::Delete(name.clone()));
-                                                        ui.close_menu();
-                                                    }
-                                                });
-                                            }
-                                            if user_cats.is_empty() {
-                                                ui.label(
-                                                    egui::RichText::new("Make your own categories, then right-click effects to move them in.")
-                                                        .small()
-                                                        .color(theme::text_dim()),
-                                                );
-                                            }
-                                        });
-                                        ui.add_space(6.0);
-                                        // Everything else (categories no longer shipped, effects moved there).
-                                        let others: Vec<&(String, usize)> = cats
-                                            .iter()
-                                            .filter(|(n, c)| n != library::MY_EFFECTS && !user_cats.contains(n) && !own_cats.contains(n) && *c > 0)
-                                            .collect();
-                                        if !others.is_empty() {
-                                            let n: usize = others.iter().map(|c| c.1).sum();
-                                            theme::section(ui, &format!("Other · {n} effects"));
-                                        }
-                                        ui.scope(|ui| {
-                                            ui.spacing_mut().item_spacing.y = 0.0;
-                                            for (name, count) in others.iter().map(|c| (&c.0, &c.1)) {
-                                                let resp = theme::list_row(ui, name, *count, on_in(name)).on_hover_text("Right-click to rename or delete");
-                                                if resp.clicked() {
-                                                    self.category = Some(name.clone());
-                                                }
-                                                resp.context_menu(|ui| {
-                                                    if ui.button("Rename…").clicked() {
-                                                        cat_action = Some(CatAction::Rename(name.clone()));
-                                                        ui.close_menu();
-                                                    }
-                                                    if ui.button(egui::RichText::new("🗑  Delete category").color(theme::error())).clicked() {
-                                                        cat_action = Some(CatAction::Delete(name.clone()));
-                                                        ui.close_menu();
-                                                    }
-                                                });
-                                            }
-                                            let deleted = self.lib.deleted_count();
-                                            if deleted > 0 {
-                                                ui.add_space(8.0);
-                                                if ui
-                                                    .small_button(format!("↺ Restore deleted effects ({deleted})"))
-                                                    .on_hover_text("Bring back built-in effects / categories you deleted, and their original names")
-                                                    .clicked()
-                                                {
-                                                    cat_action = Some(CatAction::Restore);
-                                                }
-                                            }
-                                        });
-                                    });
+                                    ui.add_space(4.0);
+                                    self.groups_ui(ui, fx, &mut cat_action);
                                 }
                             }
                         });
@@ -5448,11 +5423,11 @@ impl Studio {
             self.audio_key = None; // restart the engine with the cable
         }
         // The audio engine runs while it has something to do: feeding MarkCam Microphone,
-        // or playing a video / link's sound. (Never in test runs: it opens the microphone.)
+        // or playing a video / link's sound or a class sound. (Never in test runs: it opens the microphone.)
         if std::env::var_os("OVC_TEST").is_none() {
             let media_playing = matches!(self.current, Spec::Link(..) | Spec::Media(_));
             let feed = self.audio_route && self.cable.is_some();
-            let key = (feed || media_playing).then(|| (feed, self.audio_mic.clone()));
+            let key = (feed || media_playing || sounds::busy()).then(|| (feed, self.audio_mic.clone()));
             if key != self.audio_key {
                 self.audio_engine = None;
                 if let Some((feed, mic)) = &key {

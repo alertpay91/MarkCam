@@ -126,6 +126,12 @@ pub struct Settings {
     /// What rewards are shown as, and on which side.
     pub reward: crate::rewards::Kind,
     pub reward_right: bool,
+    pub reward_sound: bool,
+    pub wheel_max: usize,
+    pub wheel_right: bool,
+    pub sfx_gain: f32,
+    /// Open tab of the effect list (`groups::Group::id`).
+    pub fx_group: String,
 }
 
 impl Default for Settings {
@@ -201,6 +207,11 @@ impl Default for Settings {
             word_right: false,
             reward: Default::default(),
             reward_right: true,
+            reward_sound: false,
+            wheel_max: 10,
+            wheel_right: false,
+            sfx_gain: 0.6,
+            fx_group: String::new(),
         }
     }
 }
