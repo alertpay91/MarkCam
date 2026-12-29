@@ -556,7 +556,9 @@ impl Thumbs {
             let Ok((key, img)) = self.rx.try_recv() else { break };
             let tex = img.map(|(rgba, w, h)| {
                 let ci = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-                ctx.load_texture(format!("thumb:{key}"), ci, egui::TextureOptions::LINEAR)
+                // Mipmaps: the lists draw them far smaller, without jagged edges.
+                let smooth = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
+                ctx.load_texture(format!("thumb:{key}"), ci, smooth)
             });
             self.tex.insert(key, tex);
         }

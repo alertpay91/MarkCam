@@ -4382,69 +4382,62 @@ impl Studio {
                         let mut center: Option<usize> = None;
                         let mut clear_all = false;
                         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
                             for (i, ov) in fx.overlays.iter_mut().enumerate() {
                                 let is_sel = sel == Some(i);
-                                let fill = if is_sel { theme::card_hover() } else { theme::card_fill() };
-                                egui::Frame::none()
-                                    .fill(fill)
-                                    .rounding(8.0)
-                                    .stroke(if is_sel { egui::Stroke::new(1.0_f32, theme::accent()) } else { egui::Stroke::NONE })
-                                    .inner_margin(egui::Margin::same(8.0))
-                                    .show(ui, |ui| {
-                                        ui.set_width(ui.available_width());
-                                        ui.horizontal(|ui| {
-                                            ui.add(egui::Checkbox::without_text(&mut ov.on)).on_hover_text("Show / hide");
-                                            let src = ov.source.clone();
-                                            let thumb = ov.thumb_key.as_deref().and_then(|k| {
-                                                self.thumbs.get_for(k, || src.as_ref().and_then(library::effect_ref_of))
-                                            });
-                                            if let Some(t) = thumb {
-                                                ui.add(egui::Image::new((t.id(), egui::vec2(36.0, 27.0))).rounding(4.0));
-                                            }
-                                            let name = egui::RichText::new(&ov.name).color(if ov.on { theme::text() } else { theme::text_dim() });
-                                            if ui.add(egui::Label::new(name).truncate().sense(egui::Sense::click())).clicked() {
-                                                select = Some(i);
-                                            }
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                if ui.small_button("×").on_hover_text("Remove").clicked() {
-                                                    remove = Some(i);
-                                                }
-                                            });
-                                        });
-                                        if is_sel {
-                                            ui.add(egui::Slider::new(&mut ov.scale, 0.05..=4.0).text("size"));
-                                            if !ov.follows_face() {
-                                                let mut deg = ov.angle.to_degrees();
-                                                if ui.add(egui::Slider::new(&mut deg, -180.0..=180.0).suffix("°").text("rotation")).on_hover_text("Or drag the ↻ knob above it on the preview (double-click it: straight)").changed() {
-                                                    ov.angle = deg.to_radians();
-                                                }
-                                            } else {
-                                                ui.horizontal(|ui| {
-                                                    ui.label(
-                                                        egui::RichText::new("Drag it on the preview to move it on your face (a hat higher, glasses lower).")
-                                                            .small()
-                                                            .color(theme::text_dim()),
-                                                    );
-                                                });
-                                                if ov.nudge != [0.0, 0.0] && ui.small_button("Back to its usual place").clicked() {
-                                                    ov.nudge = [0.0, 0.0];
-                                                }
-                                            }
-                                            ui.add(egui::Slider::new(&mut ov.opacity, 0.0..=1.0).text("opacity"));
-                                            if ui
-                                                .checkbox(&mut ov.remove_green, "Remove green background")
-                                                .on_hover_text("For green-screen videos and images")
-                                                .changed()
-                                            {
-                                                ov.cache_key = (usize::MAX, 0, 0);
-                                                ov.scaled_size = (0, 0);
-                                            }
-                                            if ui.small_button("Center").clicked() {
-                                                center = Some(i);
-                                            }
+                                // The same row as in Active effects: picture, name, eye, x.
+                                let src = ov.source.as_ref();
+                                let thumb = ov
+                                    .thumb_key
+                                    .as_deref()
+                                    .and_then(|k| self.thumbs.get_for(k, || src.and_then(library::effect_ref_of)))
+                                    .map(|t| (t.id(), t.size_vec2()));
+                                let c = theme::effect_row(ui, egui::Id::new(("layer-row", i)), thumb, theme::ChipIcon::Picture, &ov.name, ov.on, is_sel, None);
+                                if c.remove {
+                                    remove = Some(i);
+                                } else if c.eye {
+                                    ov.on = !ov.on;
+                                } else if c.resp.clicked() {
+                                    select = Some(i);
+                                }
+                                if !is_sel {
+                                    continue;
+                                }
+                                // Its settings, lined up with the name.
+                                egui::Frame::none().inner_margin(egui::Margin { left: 46.0, right: 12.0, top: 6.0, bottom: 10.0 }).show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.y = 8.0;
+                                    ui.add(egui::Slider::new(&mut ov.scale, 0.05..=4.0).max_decimals(2).text("Size"));
+                                    if !ov.follows_face() {
+                                        let mut deg = ov.angle.to_degrees();
+                                        if ui.add(egui::Slider::new(&mut deg, -180.0..=180.0).max_decimals(0).suffix("°").text("Rotation")).on_hover_text("Or drag the ↻ knob above it on the preview (double-click it: straight)").changed() {
+                                            ov.angle = deg.to_radians();
                                         }
-                                    });
-                                ui.add_space(2.0);
+                                    }
+                                    ui.add(egui::Slider::new(&mut ov.opacity, 0.0..=1.0).max_decimals(2).text("Opacity"));
+                                    if ui
+                                        .checkbox(&mut ov.remove_green, "Remove green background")
+                                        .on_hover_text("For green-screen videos and images")
+                                        .changed()
+                                    {
+                                        ov.cache_key = (usize::MAX, 0, 0);
+                                        ov.scaled_size = (0, 0);
+                                    }
+                                    if ov.follows_face() {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new("Drag it on the preview to move it on your face (a hat higher, glasses lower).")
+                                                    .small()
+                                                    .color(theme::text_dim()),
+                                            )
+                                            .wrap(),
+                                        );
+                                        if ov.nudge != [0.0, 0.0] && ui.button("Back to its usual place").clicked() {
+                                            ov.nudge = [0.0, 0.0];
+                                        }
+                                    } else if ui.button("Center").clicked() {
+                                        center = Some(i);
+                                    }
+                                });
                             }
                             if !fx.overlays.is_empty() {
                                 ui.add_space(6.0);
