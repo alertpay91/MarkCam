@@ -699,27 +699,32 @@ impl Overlay {
             self.blit_rotated(rgba, w, h, (cx * w as f32, cy * h as f32), (tw, th), self.angle);
             return;
         }
-        let op = self.opacity.clamp(0.0, 1.0);
-        for row in 0..th as i32 {
-            let fy = y0 + row;
-            if fy < 0 || fy >= h as i32 {
-                continue;
-            }
-            for col in 0..tw as i32 {
-                let fx = x0 + col;
-                if fx < 0 || fx >= w as i32 {
-                    continue;
-                }
-                let si = ((row as u32 * tw + col as u32) * 4) as usize;
-                let a = self.cache[si + 3] as f32 / 255.0 * op;
-                if a <= 0.0 {
-                    continue;
-                }
-                let di = ((fy as u32 * w + fx as u32) * 4) as usize;
+        blend_over(rgba, w, h, &self.cache, tw, th, (x0, y0), self.opacity);
+    }
+}
+
+/// Alpha-blend a straight-alpha picture (`tw`x`th`) over the frame with its corner at `at`.
+/// Whole numbers only: a card over the whole picture has to keep up with every frame.
+#[allow(clippy::too_many_arguments)]
+fn blend_over(frame: &mut [u8], w: u32, h: u32, top: &[u8], tw: u32, th: u32, at: (i32, i32), opacity: f32) {
+    let op = (opacity.clamp(0.0, 1.0) * 256.0).round() as u32;
+    // The part of the picture that is on the frame.
+    let (cx0, cx1) = ((-at.0).clamp(0, tw as i32) as usize, (w as i32 - at.0).clamp(0, tw as i32) as usize);
+    let (cy0, cy1) = ((-at.1).clamp(0, th as i32) as usize, (h as i32 - at.1).clamp(0, th as i32) as usize);
+    if op == 0 || cx0 >= cx1 {
+        return;
+    }
+    for row in cy0..cy1 {
+        let s = &top[(row * tw as usize + cx0) * 4..(row * tw as usize + cx1) * 4];
+        let d0 = ((row as i32 + at.1) as usize * w as usize + (cx0 as i32 + at.0) as usize) * 4;
+        let d = &mut frame[d0..d0 + s.len()];
+        for (d, s) in d.chunks_exact_mut(4).zip(s.chunks_exact(4)) {
+            let a = (s[3] as u32 * op) >> 8;
+            if a == 255 {
+                d[..3].copy_from_slice(&s[..3]);
+            } else if a > 0 {
                 for c in 0..3 {
-                    let base = rgba[di + c] as f32;
-                    let top = self.cache[si + c] as f32;
-                    rgba[di + c] = (base * (1.0 - a) + top * a).round().clamp(0.0, 255.0) as u8;
+                    d[c] = ((d[c] as u32 * (255 - a) + s[c] as u32 * a + 127) / 255) as u8;
                 }
             }
         }
@@ -6432,6 +6437,42 @@ fn quit_on_signal(ctx: egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The fast blend gives the same picture as the plain formula, also hanging over the edges.
+    #[test]
+    fn blend_over_matches_the_formula() {
+        let (w, h, tw, th) = (40i32, 30i32, 32i32, 24i32);
+        let mut seed = 7u32;
+        let mut noise = |n: i32| -> Vec<u8> {
+            (0..n * 4)
+                .map(|i| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let v = (seed >> 24) as u8;
+                    // Plenty of fully clear and fully solid pixels.
+                    if i % 4 == 3 && v % 3 == 0 { 0 } else if i % 4 == 3 && v % 3 == 1 { 255 } else { v }
+                })
+                .collect()
+        };
+        let (frame, top) = (noise(w * h), noise(tw * th));
+        for at in [(0, 0), (4, 3), (-10, -8), (25, 20), (-32, 0), (40, 0), (0, -50), (60, 60)] {
+            for op in [1.0f32, 0.5, 0.0] {
+                let mut got = frame.clone();
+                blend_over(&mut got, w as u32, h as u32, &top, tw as u32, th as u32, at, op);
+                for y in 0..h {
+                    for x in 0..w {
+                        let (sx, sy) = (x - at.0, y - at.1);
+                        let on = (0..tw).contains(&sx) && (0..th).contains(&sy);
+                        for c in 0..4 {
+                            let i = ((y * w + x) * 4 + c) as usize;
+                            let s = |c: i32| top[((sy * tw + sx) * 4 + c) as usize] as f32;
+                            let want = if on && c < 3 { frame[i] as f32 + (s(c) - frame[i] as f32) * s(3) / 255.0 * op } else { frame[i] as f32 };
+                            assert!((got[i] as f32 - want).abs() <= 2.0, "at {at:?} opacity {op}: {} instead of {want}", got[i]);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     /// Adds and removes the real "start with Windows" entry (restores the previous state).
     #[test]
