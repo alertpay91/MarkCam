@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-frames="24" data-ms="60">
+<defs></defs>
+<image href="emoji:fluent:Palms up together" x="74.6667" y="127.5833" width="362.6667" height="362.6667" /><image href="emoji:fluent:Soap" x="141.7143" y="75.7143" width="228.5714" height="228.5714" /><g transform="translate(0 {{lin 0 -90}})" opacity="{{osc 0.2 1}}"><circle cx="150" cy="180" r="24" fill="#c4ecff"/><circle cx="370" cy="150" r="30" fill="#d6f3ff"/><circle cx="330" cy="230" r="17" fill="#c4ecff"/></g>
+</svg>

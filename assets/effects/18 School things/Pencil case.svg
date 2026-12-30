@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs><linearGradient id="v8a6cf04a2fb4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8a6cf0"/><stop offset="1" stop-color="#4a2fb4"/></linearGradient></defs>
+<image href="emoji:fluent:Pencil" x="38.5714" y="38.5714" width="262.8571" height="262.8571" /><image href="emoji:fluent:Straight ruler" x="208.5714" y="28.5714" width="262.8571" height="262.8571" /><image href="emoji:fluent:Pen" x="120.8257" y="17.7982" width="258.3486" height="258.3486" /><rect x="40" y="196" width="432" height="240" rx="56" fill="url(#v8a6cf04a2fb4)"/><path d="M60 254 H452" stroke="#ffd43b" stroke-width="16" stroke-dasharray="11 7"/><rect x="396" y="246" width="26" height="60" rx="10" fill="#ffc21c"/>
+<path d="M256 300 l16 34 l37 4 l-28 25 l8 37 l-33 -19 l-33 19 l8 -37 l-28 -25 l37 -4 Z" fill="#ffd43b"/><path d="M84 224 H380" stroke="#fff" stroke-opacity="0.4" stroke-width="13" stroke-linecap="round"/>
+</svg>

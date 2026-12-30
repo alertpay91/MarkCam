@@ -35,6 +35,15 @@ impl Kind {
             Kind::Picture => "Open a piece",
         }
     }
+    /// Height on the picture, in picture heights.
+    pub fn height(self) -> f32 {
+        match self {
+            Kind::Stars => 0.0,
+            Kind::Jar => JAR_H,
+            Kind::Rocket => SKY_H,
+            Kind::Picture => CARD_H,
+        }
+    }
     /// Width on the picture, in picture heights (the stars have their own row on top).
     pub fn width(self) -> f32 {
         match self {
@@ -43,6 +52,32 @@ impl Kind {
             Kind::Rocket => 0.30,
             Kind::Picture => 0.46,
         }
+    }
+}
+
+/// Where the user put a reward (`None`: its own corner) and how big, for each kind.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Place {
+    /// The middle, 0..1 of the picture.
+    pub pos: Option<[f32; 2]>,
+    pub scale: f32,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Place { pos: None, scale: 1.0 }
+    }
+}
+
+impl Place {
+    /// The box (left, top, right, bottom; pixels) of something `size` big, all of it on the
+    /// picture.
+    pub fn rect(&self, (w, h): (f32, f32), size: (f32, f32), own: (f32, f32)) -> [f32; 4] {
+        let c = self.pos.map_or(own, |p| (p[0] * w, p[1] * h));
+        let fit = |c: f32, size: f32, all: f32| if size >= all { all * 0.5 } else { c.clamp(size * 0.5, all - size * 0.5) };
+        let (cx, cy) = (fit(c.0, size.0, w), fit(c.1, size.1, h));
+        [cx - size.0 * 0.5, cy - size.1 * 0.5, cx + size.0 * 0.5, cy + size.1 * 0.5]
     }
 }
 
@@ -91,16 +126,17 @@ pub struct State {
     pub since: f32,
 }
 
-const BOTTOM: f32 = 0.95;
+/// The bottom of a reward in its own corner.
+pub const BOTTOM: f32 = 0.95;
 const JAR_H: f32 = 0.5;
 const SKY_H: f32 = 0.64;
 const CARD_H: f32 = 0.56;
 
 impl Art {
-    /// `cx`: the middle of the reward on the picture, in pixels.
-    pub fn draw(&mut self, kind: Kind, frame: &mut [u8], (w, h): (u32, u32), cx: f32, s: State, hidden: Option<&Hidden>) {
-        let hf = h as f32;
-        let key = (kind, h, s.goal, hidden.map_or("", |x| x.word));
+    /// `cx`, `base`: the middle of the reward and its bottom on the picture, in pixels; `hf`:
+    /// the picture height it is drawn for (its size).
+    pub fn draw(&mut self, kind: Kind, frame: &mut [u8], (w, h): (u32, u32), (cx, base, hf): (f32, f32, f32), s: State, hidden: Option<&Hidden>) {
+        let key = (kind, hf.round() as u32, s.goal, hidden.map_or("", |x| x.word));
         if self.key != Some(key) {
             *self = Art { key: Some(key), star: crate::classtools::star((hf * 0.075).ceil(), true), ..Default::default() };
             match kind {
@@ -113,13 +149,11 @@ impl Art {
         let full = s.count >= s.goal;
         // The whole thing does a little dance when the goal is reached.
         let dance = if full && (0.6..2.4).contains(&s.since) { 1.0 + 0.035 * ((s.since - 0.6) * 10.0).sin().abs() } else { 1.0 };
-        let top = match kind {
-            Kind::Stars => return,
-            Kind::Jar => JAR_H,
-            Kind::Rocket => SKY_H,
-            Kind::Picture => CARD_H,
-        } * hf;
-        let cy = hf * BOTTOM - top * 0.5;
+        if kind == Kind::Stars {
+            return;
+        }
+        let top = kind.height() * hf;
+        let cy = base - top * 0.5;
         if let Some(b) = &self.back {
             blend_scaled(frame, w, h, b, cx, cy, dance, 1.0);
         }
@@ -130,11 +164,11 @@ impl Art {
                 for i in 0..s.count.min(s.goal) {
                     let Some(m) = self.parts.get(i % self.parts.len().max(1)) else { break };
                     let (x, y) = marble(i, s.goal);
-                    let (mut px, mut py) = (cx + x * jw, hf * BOTTOM - y * jw);
+                    let (mut px, mut py) = (cx + x * jw, base - y * jw);
                     if i + 1 == s.count && s.since < 0.75 {
                         // Drops in through the neck, with one little bounce.
                         px = cx + x * jw * (0.45 + 0.55 * (s.since / 0.45).min(1.0).powi(2));
-                        let from = hf * (BOTTOM - JAR_H - 0.12);
+                        let from = base - hf * (JAR_H + 0.12);
                         py = if s.since < 0.45 { from + (py - from) * (s.since / 0.45).powi(2) } else { py - hf * 0.03 * ((s.since - 0.45) / 0.3 * std::f32::consts::PI).sin() };
                     }
                     blend_scaled(frame, w, h, m, px, py, 1.0, 1.0);
@@ -436,7 +470,7 @@ mod tests {
             for kind in Kind::ALL {
                 for (k, (count, goal, since)) in [(0, 5, 9.0), (2, 5, 0.3), (3, 3, 1.4), (7, 10, 9.0), (10, 10, 9.0)].into_iter().enumerate() {
                     let mut img = vec![120u8; (w * h * 4) as usize];
-                    Art::default().draw(kind, &mut img, (w, h), w as f32 * 0.8, State { count, goal, since }, Some(&hidden));
+                    Art::default().draw(kind, &mut img, (w, h), (w as f32 * 0.8, h as f32 * BOTTOM, h as f32), State { count, goal, since }, Some(&hidden));
                     assert_eq!(kind != Kind::Stars, img.iter().any(|v| *v != 120), "{kind:?}");
                     if let (1280, Some(dir)) = (w, std::env::var_os("OVC_SHOT")) {
                         let img = image::RgbaImage::from_raw(w, h, img).unwrap();

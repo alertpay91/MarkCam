@@ -126,6 +126,8 @@ pub struct Settings {
     /// What rewards are shown as, and on which side.
     pub reward: crate::rewards::Kind,
     pub reward_right: bool,
+    /// Where each kind of reward was put on the picture, and its size.
+    pub reward_places: [crate::rewards::Place; 4],
     pub reward_sound: bool,
     pub wheel_max: usize,
     pub wheel_right: bool,
@@ -207,6 +209,7 @@ impl Default for Settings {
             word_right: false,
             reward: Default::default(),
             reward_right: true,
+            reward_places: Default::default(),
             reward_sound: false,
             wheel_max: 10,
             wheel_right: false,

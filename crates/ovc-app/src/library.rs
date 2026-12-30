@@ -36,6 +36,24 @@ pub struct Organization {
     pub layout: crate::groups::Layout,
 }
 
+/// `category/file` of an effect before 1.8 → now.
+fn new_key(key: &str) -> String {
+    const MOVED: [(&str, &str, &[&str]); 4] = [
+        ("Food", "Fruit", &["Apple", "Avocado", "Banana", "Cherries", "Grapes", "Lemon", "Orange", "Pear", "Pineapple", "Strawberry", "Watermelon"]),
+        ("Food", "Vegetables", &["Broccoli", "Carrot", "Corn", "Potato", "Tomato"]),
+        ("Things and places", "School things", &["Backpack", "Blackboard", "Book", "Crayon", "Laptop", "Notebook", "Ruler", "School", "Scissors"]),
+        ("Hands and stickers", "School things", &["Pencil", "Books"]),
+    ];
+    let Some((cat, file)) = key.split_once('/') else { return key.into() };
+    let name = file.rsplit_once('.').map_or(file, |f| f.0);
+    match MOVED.iter().find(|(from, _, names)| *from == cat && names.contains(&name)) {
+        // Now a still picture.
+        Some((_, to, _)) if matches!(name, "Tomato" | "Books") => format!("{to}/{name}.png"),
+        Some((_, to, _)) => format!("{to}/{file}"),
+        None => key.into(),
+    }
+}
+
 fn org_path() -> PathBuf {
     crate::settings::app_dir().join("library.json")
 }
@@ -45,7 +63,19 @@ impl Organization {
         std::fs::read(org_path())
             .ok()
             .and_then(|b| serde_json::from_slice(b.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(&b)).ok())
+            .map(Self::moved)
             .unwrap_or_default()
+    }
+
+    /// Effects that went to another category of MarkCam's own (1.8) stay favorites, stay
+    /// where the user moved them and stay deleted.
+    fn moved(mut self) -> Self {
+        self.moves = std::mem::take(&mut self.moves).into_iter().map(|(k, v)| (new_key(&k), v)).collect();
+        self.hidden = std::mem::take(&mut self.hidden).iter().map(|k| new_key(k)).collect();
+        for f in &mut self.favorites {
+            *f = new_key(f);
+        }
+        self
     }
 
     fn save(&self) {
@@ -168,7 +198,7 @@ impl Item {
         let key = r.file.to_string_lossy().into_owned();
         let entry = r.file.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let org_key = format!("{category}/{entry}");
-        let haystack = format!("{} {} {}", r.display_name, category, also_called(&category, &r.display_name)).to_lowercase();
+        let haystack = format!("{} {} {}", r.display_name, category, also_called(&r.display_name)).to_lowercase();
         Item { r, category, key, org_key, haystack }
     }
 
@@ -510,20 +540,56 @@ impl Library {
     }
 }
 
-/// Other words a body part is searched by.
-fn also_called(category: &str, name: &str) -> &'static str {
-    if category != "Body parts" {
-        return "";
-    }
+/// Other words an effect is searched by.
+fn also_called(name: &str) -> &'static str {
     match name {
         "Tummy" => "belly stomach",
-        n if n.to_lowercase().contains("teeth") || n.starts_with("Braces") => "tooth teeth",
+        n if n.to_lowercase().contains("teeth") || n.starts_with("Braces ") => "tooth teeth",
         "Tooth" => "teeth",
         "Foot" => "feet",
         "Mouth" => "lips",
         "Arm" => "muscle biceps",
         "Hand" => "palm",
         "Body" => "person",
+        "Eggplant" => "aubergine",
+        "Pepper" => "bell pepper",
+        "Chili" => "hot pepper",
+        "Corn" => "maize",
+        "Pants" => "trousers jeans",
+        "Sneakers" => "trainers running shoes",
+        "Sofa" => "couch",
+        "Trash can" => "bin garbage",
+        "Fridge" => "refrigerator",
+        "Oven" => "stove cooker",
+        "Bathtub" => "bath",
+        "Rug" => "carpet",
+        "Wardrobe" => "closet cupboard",
+        "Bookshelf" => "bookcase",
+        "Phone" => "mobile cell",
+        "Clock" => "time o'clock",
+        "Eraser" => "rubber",
+        "Blackboard" => "board",
+        "Pencil sharpener" => "sharpener",
+        "Mother" => "mom mum mommy family",
+        "Father" => "dad daddy family",
+        "Sister" | "Brother" | "Grandma" | "Grandpa" | "Aunt" | "Uncle" | "Baby" => "family",
+        "Police officer" => "policeman",
+        "Firefighter" => "fireman",
+        "Cook" => "chef",
+        "Builder" => "construction worker",
+        "Shop" => "store supermarket",
+        "Cinema" => "movie theater",
+        "Potato chips" => "crisps snack",
+        "French fries" => "chips",
+        "Soda" => "cola drink",
+        "Water" | "Juice" | "Milk" | "Tea" | "Coffee" | "Bubble tea" => "drink",
+        "Gray" => "grey",
+        "Truck" => "lorry",
+        "Motorcycle" => "motorbike",
+        "Suitcase" => "luggage bag",
+        "Present" => "gift",
+        "Table tennis" => "ping-pong",
+        "Living room" => "lounge",
         _ => "",
     }
 }
@@ -626,6 +692,16 @@ mod tests {
 
     /// Delete / rename / restore against the installed MarkCam library, with the user's data
     /// redirected to a temp folder (OVC_DATA_DIR). Run alone: it sets an env var.
+
+    #[test]
+    fn moved_effects_keep_their_place() {
+        assert_eq!(new_key("Food/Apple.webp"), "Fruit/Apple.webp");
+        assert_eq!(new_key("Food/Tomato.webp"), "Vegetables/Tomato.png");
+        assert_eq!(new_key("Hands and stickers/Pencil.webp"), "School things/Pencil.webp");
+        assert_eq!(new_key("Food/Bread.png"), "Food/Bread.png");
+        assert_eq!(new_key("fx:stars"), "fx:stars");
+    }
+
     #[test]
     #[ignore]
     fn organize() {

@@ -59,6 +59,10 @@ pub struct Tools {
     /// What the count is shown as, and (not for the stars) on the right side.
     pub reward: rewards::Kind,
     pub reward_right: bool,
+    /// Where the user moved each kind of reward, and how big it is.
+    pub places: [rewards::Place; 4],
+    /// Where the reward is on the picture now (left, top, right, bottom; 0..1).
+    pub reward_rect: Option<[f32; 4]>,
     pub hidden: Option<rewards::Hidden>,
     art: rewards::Art,
     pub wheel: crate::wheel::Wheel,
@@ -88,6 +92,8 @@ impl Default for Tools {
             goal: 5,
             reward: Default::default(),
             reward_right: true,
+            places: Default::default(),
+            reward_rect: None,
             hidden: None,
             art: Default::default(),
             wheel: Default::default(),
@@ -198,6 +204,33 @@ impl Tools {
         self.starred = None;
     }
 
+    /// Where the current reward was put.
+    pub fn place(&mut self) -> &mut rewards::Place {
+        &mut self.places[self.reward as usize]
+    }
+
+    /// The reward is under this point of the picture (0..1).
+    pub fn reward_at(&self, u: f32, v: f32) -> bool {
+        self.stars_on && self.reward_rect.is_some_and(|r| u >= r[0] && u <= r[2] && v >= r[1] && v <= r[3])
+    }
+
+    /// Drag the reward: its middle goes here (0..1), never off the picture.
+    pub fn move_reward(&mut self, u: f32, v: f32) {
+        let half = self.reward_rect.map_or((0.0, 0.0), |r| ((r[2] - r[0]) * 0.5, (r[3] - r[1]) * 0.5));
+        let fit = |c: f32, half: f32| if half >= 0.5 { 0.5 } else { c.clamp(half, 1.0 - half) };
+        self.place().pos = Some([fit(u, half.0), fit(v, half.1)]);
+    }
+
+    /// Bigger or smaller, around its middle.
+    pub fn size_reward(&mut self, by: f32) {
+        // From its corner it would grow in from the side: stay where it is.
+        if let (None, Some(r)) = (self.place().pos, self.reward_rect) {
+            self.place().pos = Some([(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5]);
+        }
+        let p = self.place();
+        p.scale = (p.scale * by).clamp(0.4, 1.6);
+    }
+
     pub fn draw(&mut self, frame: &mut [u8], w: u32, h: u32) {
         if w < 64 || h < 64 || frame.len() < (w * h * 4) as usize {
             return;
@@ -217,13 +250,21 @@ impl Tools {
                 l - gap - width * 0.5
             }
         };
-        let big = if self.stars_on { self.reward.width() * hf } else { 0.0 };
+        self.reward_rect = None;
+        let spot = self.places[self.reward as usize];
+        let hr = hf * spot.scale.clamp(0.4, 1.6);
+        let big = if self.stars_on { self.reward.width() * hr } else { 0.0 };
         if big > 0.0 {
-            let cx = place(big, self.reward_right);
+            let tall = self.reward.height() * hr;
+            // Moved by the user: it leaves its corner to the others.
+            let own = if spot.pos.is_none() { place(big, self.reward_right) } else { 0.0 };
+            let r = spot.rect((w as f32, hf), (big, tall), (own, hf * rewards::BOTTOM - tall * 0.5));
+            self.reward_rect = Some([r[0] / w as f32, r[1] / hf, r[2] / w as f32, r[3] / hf]);
+            let at = ((r[0] + r[2]) * 0.5, r[3], hr);
             let state = rewards::State { count: self.stars, goal: self.goal, since: self.starred.map_or(9.0, |s| s.elapsed().as_secs_f32()) };
-            self.art.draw(self.reward, frame, (w, h), cx, state, self.hidden.as_ref());
+            self.art.draw(self.reward, frame, (w, h), at, state, self.hidden.as_ref());
         } else {
-            self.draw_stars(frame, w, h, edge, hf);
+            self.draw_stars(frame, w, h, edge, hr);
         }
         if self.wheel.on {
             let cx = place(crate::wheel::SIZE * hf, self.wheel.right);
@@ -284,7 +325,8 @@ impl Tools {
         }
     }
 
-    /// Top left: the stars earned so far, the rest as empty places.
+    /// Top left, or where the user put them: the stars earned so far, the rest as empty
+    /// places. `hf`: the picture height they are drawn for (their size).
     fn draw_stars(&mut self, frame: &mut [u8], w: u32, h: u32, left: f32, hf: f32) {
         if !self.stars_on {
             return;
@@ -294,10 +336,14 @@ impl Tools {
             self.star = star(side as f32, true).zip(star(side as f32, false)).map(|(a, b)| (side, a, b));
         }
         let Some((_, gold, empty)) = &self.star else { return };
+        let (fw, fh, s) = (w as f32, h as f32, side as f32);
+        let row = (s * (0.02 + 0.98 * self.goal as f32), s);
+        let r = self.places[rewards::Kind::Stars as usize].rect((fw, fh), row, (left + row.0 * 0.5, fh * 0.035 + s * 0.5));
+        self.reward_rect = Some([r[0] / fw, r[1] / fh, r[2] / fw, r[3] / fh]);
         let t = self.starred.map_or(9.0, |s| s.elapsed().as_secs_f32());
         let full = self.stars >= self.goal;
         for i in 0..self.goal {
-            let (cx, cy) = (left + side as f32 * (0.5 + i as f32 * 0.98), hf * 0.035 + side as f32 * 0.5);
+            let (cx, cy) = (r[0] + s * (0.5 + i as f32 * 0.98), r[1] + s * 0.5);
             if i >= self.stars {
                 blend_scaled(frame, w, h, empty, cx, cy, 1.0, 1.0);
             } else if i + 1 == self.stars && t < 0.7 {
@@ -411,6 +457,35 @@ pub(crate) fn star(side: f32, gold: bool) -> Option<Pixmap> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn rewards_move_and_resize() {
+        let (w, h) = (640u32, 360u32);
+        let mut frame = vec![0u8; (w * h * 4) as usize];
+        for kind in rewards::Kind::ALL {
+            let mut t = Tools { stars_on: true, reward: kind, ..Default::default() };
+            t.draw(&mut frame, w, h);
+            let own = t.reward_rect.expect("on the picture");
+            assert!(t.reward_at((own[0] + own[2]) / 2.0, (own[1] + own[3]) / 2.0));
+            // Bigger from its corner: around its own middle.
+            t.size_reward(0.8);
+            t.draw(&mut frame, w, h);
+            let small = t.reward_rect.unwrap();
+            assert!(small[2] - small[0] < own[2] - own[0]);
+            t.move_reward(0.5, 0.5);
+            t.draw(&mut frame, w, h);
+            let r = t.reward_rect.unwrap();
+            assert!(((r[0] + r[2]) / 2.0 - 0.5).abs() < 0.01 && ((r[1] + r[3]) / 2.0 - 0.5).abs() < 0.01, "{kind:?} {r:?}");
+            // Never off the picture.
+            t.move_reward(9.0, -9.0);
+            t.draw(&mut frame, w, h);
+            let r = t.reward_rect.unwrap();
+            assert!(r[0] >= -0.001 && r[1] >= -0.001 && r[2] <= 1.001 && r[3] <= 1.001, "{kind:?} {r:?}");
+            // Each kind has its own place.
+            assert!(t.places.iter().filter(|p| p.pos.is_some()).count() == 1);
+        }
+    }
 
     #[test]
     fn hidden_picture_life() {

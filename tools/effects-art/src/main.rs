@@ -49,6 +49,9 @@ fn main() -> Result<()> {
                     continue;
                 }
             }
+            if up_to_date(&svg, &dst) {
+                continue;
+            }
             render_effect(&assets, &svg, &dst, &opt).with_context(|| format!("{}", svg.display()))?;
             n += 1;
         }
@@ -58,6 +61,9 @@ fn main() -> Result<()> {
                 if !only.split(",").any(|p| name.contains(&p.trim().to_lowercase())) {
                     continue;
                 }
+            }
+            if up_to_date(&src, &dst) {
+                continue;
             }
             // A missing download is reported, not fatal (the other effects still render).
             match emoji::render(&assets, &src, &dst, ffmpeg.as_deref()) {
@@ -83,6 +89,14 @@ fn sorted_dirs(d: &Path) -> Result<Vec<PathBuf>> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(d)?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
     v.sort();
     Ok(v)
+}
+
+/// Already rendered from this source (ART_FORCE=1 renders everything again).
+fn up_to_date(src: &Path, dst: &Path) -> bool {
+    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let Some(made) = time(src).filter(|_| std::env::var_os("ART_FORCE").is_none()) else { return false };
+    let name = src.file_stem().unwrap().to_string_lossy();
+    ["png", "webp"].iter().any(|e| time(&dst.join(format!("{name}.{e}"))).is_some_and(|t| t > made))
 }
 
 fn sorted_files(d: &Path, ext: &str) -> Result<Vec<PathBuf>> {

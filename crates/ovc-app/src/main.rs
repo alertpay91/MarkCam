@@ -43,6 +43,7 @@ mod video;
 mod voice;
 mod words;
 mod rewards;
+mod hotkeys;
 mod card;
 mod groups;
 mod sounds;
@@ -416,11 +417,24 @@ fn layer_source(r: &ovc_mcam::EffectRef) -> settings::LayerSource {
     }
 }
 
+/// An effect that a newer MarkCam keeps in another category: the file of the same name there.
+fn moved_file(p: &Path) -> PathBuf {
+    let found = || {
+        let packs = library::markcam_pack_dirs().into_iter().find(|d| p.starts_with(d))?;
+        let name = p.file_name()?;
+        std::fs::read_dir(packs).ok()?.flatten().map(|d| d.path().join(name)).find(|f| f.is_file())
+    };
+    if p.is_file() { p.to_path_buf() } else { found().unwrap_or_else(|| p.to_path_buf()) }
+}
+
 /// Re-create a saved layer (on startup). `None` if its file is gone.
 fn overlay_from_saved(s: &settings::SavedLayer) -> Option<Overlay> {
     use settings::LayerSource as L;
     let (mut ov, key) = match &s.source {
-        L::Image(p) => (overlay_from_file(p).ok()?, Some(p.to_string_lossy().into_owned())),
+        L::Image(p) => {
+            let p = &moved_file(p);
+            (overlay_from_file(p).ok()?, Some(p.to_string_lossy().into_owned()))
+        }
         L::Video(p) => (overlay_from_video(p).ok()?, Some(p.to_string_lossy().into_owned())),
     };
     ov.remove_green = s.remove_green;
@@ -748,6 +762,8 @@ enum DragMode {
     WarpCenter,
     /// Moving a face sticker on the face (it keeps following the face).
     FaceNudge,
+    /// Moving the reward.
+    Reward,
 }
 
 /// The ONNX models the face tracker needs, with direct download URLs: UltraFace (MIT) finds
@@ -1198,7 +1214,11 @@ fn rewards_ui(ui: &mut egui::Ui, tools: &mut classtools::Tools) {
                     tools.set_goal(n);
                 }
             }
-            if tools.reward != rewards::Kind::Stars {
+            if tools.place().pos.is_some() || tools.place().scale != 1.0 {
+                if ui.button("Back to its corner").on_hover_text("Where it was, in its own size").clicked() {
+                    *tools.place() = Default::default();
+                }
+            } else if tools.reward != rewards::Kind::Stars {
                 ui.checkbox(&mut tools.reward_right, "Right side");
             }
             ui.checkbox(&mut tools.sound, "Sound").on_hover_text("A sparkle for each one, a fanfare at the end");
@@ -1207,7 +1227,43 @@ fn rewards_ui(ui: &mut egui::Ui, tools: &mut classtools::Tools) {
             ui.label(egui::RichText::new(format!("Behind it: {} (only you see this)", h.word)).color(theme::text_dim()));
         }
     });
-    ui.label(egui::RichText::new("They read normally for the class with Mirror on too.").small().color(theme::text_dim()));
+    let keys = if hotkeys::ready() { " Ctrl+Alt+R gives one from any program, with Shift it takes one back." } else { "" };
+    ui.label(egui::RichText::new(format!("On the picture: click the reward to give one, drag it anywhere, scroll over it to resize.{keys}")).small().color(theme::text_dim()));
+}
+
+/// The rewards under the preview, whatever tab is open.
+fn reward_bar(ui: &mut egui::Ui, tools: &mut classtools::Tools) {
+    let roomy = ui.available_width() > 640.0;
+    ui.horizontal_centered(|ui| {
+        let size = |w: f32| egui::vec2(w, 30.0);
+        if tools.stars_on {
+            let keys = |s: &str, k: &str| if hotkeys::ready() { format!("{s} ({k})") } else { s.to_string() };
+            if ui.add_enabled(tools.stars > 0, egui::Button::new(egui::RichText::new("−").strong().size(16.0)).min_size(size(34.0))).on_hover_text(keys("Take one back", "Ctrl+Alt+Shift+R")).clicked() {
+                tools.take_star();
+            }
+            ui.add_sized(size(52.0), egui::Label::new(egui::RichText::new(format!("{} / {}", tools.stars, tools.goal)).strong().size(15.0)));
+            if tools.stars < tools.goal {
+                let give = egui::Button::new(egui::RichText::new(tools.reward.give()).strong().size(15.0)).fill(theme::accent_dim()).min_size(size(130.0));
+                if ui.add(give).on_hover_text(keys("Or click it on the picture", "Ctrl+Alt+R")).clicked() {
+                    tools.give_star();
+                }
+            } else if ui.add(egui::Button::new(egui::RichText::new("Start over").strong().size(15.0)).fill(theme::accent_dim()).min_size(size(130.0))).clicked() {
+                tools.start_over();
+            }
+        } else {
+            ui.label(egui::RichText::new("Rewards").color(theme::text_dim()));
+        }
+        if roomy || !tools.stars_on {
+            ui.separator();
+            for k in rewards::Kind::ALL {
+                let on = tools.stars_on && tools.reward == k;
+                if ui.add(egui::SelectableLabel::new(on, k.name())).on_hover_text(if on { "Take it off the picture" } else { "Put it on the picture" }).clicked() {
+                    tools.reward = k;
+                    tools.stars_on = !on;
+                }
+            }
+        }
+    });
 }
 
 /// One whole-picture effects page (Effects tab).
@@ -2274,6 +2330,7 @@ impl Studio {
         theme::apply(&ctx);
         let cfg = settings::load();
         let fx = Arc::new(Mutex::new(Fx::new(GpuContext::new()?)));
+        hotkeys::start(ctx.clone(), fx.clone());
         let mut s = Self {
             fx: fx.clone(),
             cap: Capture::start(ctx, fx),
@@ -2528,6 +2585,7 @@ impl Studio {
         }
         (self.lesson.hint, self.lesson.zh, self.lesson.right) = (c.word_hint, c.word_zh, c.word_right);
         (fx.tools.reward, fx.tools.reward_right, fx.tools.sound) = (c.reward, c.reward_right, c.reward_sound);
+        fx.tools.places = c.reward_places;
         fx.tools.wheel.set_max(c.wheel_max);
         fx.tools.wheel.right = c.wheel_right;
         self.fx_group = c.fx_group.clone();
@@ -3037,6 +3095,7 @@ impl Studio {
             word_right: self.lesson.right,
             reward: fx.tools.reward,
             reward_right: fx.tools.reward_right,
+            reward_places: fx.tools.places,
             reward_sound: fx.tools.sound,
             wheel_max: fx.tools.wheel.max,
             wheel_right: fx.tools.wheel.right,
@@ -5024,6 +5083,12 @@ impl Studio {
                 full.max.y -= 42.0;
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar), |ui| transport_bar(ui, &pb, &mut self.scrub));
             }
+            // The rewards, always at hand under the picture (a clip goes out without them).
+            if !fx.clip {
+                let bar = egui::Rect::from_min_max(egui::pos2(full.min.x, full.max.y - 34.0), full.max);
+                full.max.y -= 42.0;
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar), |ui| reward_bar(ui, &mut fx.tools));
+            }
             let scale = (full.width() / fw).min(full.height() / fh).max(0.05);
             let img_size = egui::vec2(fw * scale, fh * scale);
             let ppp = ui.ctx().pixels_per_point();
@@ -5144,8 +5209,48 @@ impl Studio {
                 let hint = if fx.maker_preview.as_ref().is_some_and(|o| o.drawn.is_some()) { "Drag to place the selected piece · scroll to resize" } else { "Look at the camera — the effect shows on your face" };
                 ui.painter_at(rect).text(rect.center_top() + egui::vec2(0.0, 18.0), egui::Align2::CENTER_CENTER, hint, egui::FontId::proportional(14.0), egui::Color32::WHITE);
             }
+            // The reward on the picture: click gives one, right-click takes one back, dragging
+            // moves it, scrolling resizes it. (Drawn on top and never mirrored: plain
+            // screen coordinates.)
+            let on_picture = |p: egui::Pos2| ((p.x - rect.min.x) / img_size.x, (p.y - rect.min.y) / img_size.y);
+            let free = !maker_drag && !self.picking_key && !fx.clip;
+            let over_reward = free && response.hover_pos().is_some_and(|p| {
+                let (u, v) = on_picture(p);
+                fx.tools.reward_at(u, v)
+            });
+            if over_reward {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                if let Some(r) = fx.tools.reward_rect {
+                    let r = egui::Rect::from_min_max(rect.min + egui::vec2(r[0] * img_size.x, r[1] * img_size.y), rect.min + egui::vec2(r[2] * img_size.x, r[3] * img_size.y));
+                    ui.painter_at(rect).rect_stroke(r, 8.0, egui::Stroke::new(2.0_f32, theme::accent()));
+                }
+                let sy = ui.input(|i| i.raw_scroll_delta.y);
+                if sy != 0.0 {
+                    fx.tools.size_reward(1.0 + sy * 0.0015);
+                }
+                if response.secondary_clicked() {
+                    fx.tools.take_star();
+                }
+            }
+            if free && response.drag_started() {
+                // Where the button went down, not where the drag was noticed.
+                if let Some((u, v)) = ui.input(|i| i.pointer.press_origin()).map(on_picture).filter(|p| fx.tools.reward_at(p.0, p.1)) {
+                    let r = fx.tools.reward_rect.unwrap_or_default();
+                    self.grab = (u - (r[0] + r[2]) * 0.5, v - (r[1] + r[3]) * 0.5);
+                    self.drag_mode = Some(DragMode::Reward);
+                }
+            }
+            let reward_drag = self.drag_mode == Some(DragMode::Reward);
+            if let (true, Some(p)) = (reward_drag && response.dragged(), response.interact_pointer_pos()) {
+                let (u, v) = on_picture(p);
+                fx.tools.move_reward(u - self.grab.0, v - self.grab.1);
+            }
+            let reward_click = over_reward && response.clicked();
+            if reward_click {
+                fx.tools.give_star();
+            }
             // Scroll wheel over the preview resizes the selected overlay.
-            if response.hovered() && !maker_drag {
+            if response.hovered() && !maker_drag && !over_reward {
                 let sy = ui.input(|i| i.raw_scroll_delta.y);
                 if sy != 0.0 {
                     if let Some(ov) = self.selected.and_then(|i| fx.overlays.get_mut(i)) {
@@ -5193,7 +5298,7 @@ impl Studio {
             }
             let on_remove_btn = |p: egui::Pos2| remove_btn.is_some_and(|c| c.distance(p) <= 12.0);
             let mut removed_now = false;
-            if (response.clicked() || response.drag_started()) && !maker_drag {
+            if (response.clicked() || response.drag_started()) && !maker_drag && !reward_click && !reward_drag {
                 if let (Some(p), Some(i)) = (response.interact_pointer_pos(), self.selected) {
                     if on_remove_btn(p) && i < fx.overlays.len() {
                         fx.overlays.remove(i);
@@ -5205,7 +5310,7 @@ impl Studio {
             }
 
             // Begin a drag: a corner handle on the selected overlay resizes; a body hit moves.
-            if response.drag_started() && !maker_drag && !removed_now {
+            if response.drag_started() && !maker_drag && !removed_now && !reward_drag {
                 if let Some(p) = response.interact_pointer_pos() {
                     let (u, v) = s2n(p);
                     self.drag_mode = None;
@@ -5241,7 +5346,7 @@ impl Studio {
                     }
                 }
             }
-            if response.dragged() && !maker_drag {
+            if response.dragged() && !maker_drag && !reward_drag {
                 if let (Some(mode), Some(p)) = (self.drag_mode, response.interact_pointer_pos()) {
                     let (u, v) = s2n(p);
                     if mode == DragMode::WarpCenter {
@@ -5282,7 +5387,7 @@ impl Studio {
                                 }
                                 ov.angle = (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                             }
-                            DragMode::WarpCenter | DragMode::FaceNudge => {}
+                            DragMode::WarpCenter | DragMode::FaceNudge | DragMode::Reward => {}
                         }
                     }
                 }
@@ -5292,7 +5397,7 @@ impl Studio {
             }
             // A plain click selects the effect under the pointer (topmost), or clears the
             // selection on empty picture.
-            if response.clicked() && !removed_now {
+            if response.clicked() && !removed_now && !reward_click {
                 if let Some(p) = response.interact_pointer_pos() {
                     let (u, v) = s2n(p);
                     self.selected = fx.overlays.iter().enumerate().rev().find_map(|(i, ov)| {

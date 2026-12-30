@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs><linearGradient id="vffffffccd8ea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ccd8ea"/></linearGradient><linearGradient id="v8fc4ff3a78da" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fc4ff"/><stop offset="1" stop-color="#3a78da"/></linearGradient><linearGradient id="vffffffdfe6f2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dfe6f2"/></linearGradient></defs>
+<path d="M110 150 H402 L366 450 Q362 476 336 476 H176 Q150 476 146 450 Z" fill="url(#vffffffccd8ea)"/><path d="M121 236 H391 L376 366 H136 Z" fill="url(#v8fc4ff3a78da)"/><image href="emoji:fluent:Blueberries" x="192.0000" y="236.0000" width="128.0000" height="128.0000" />
+<ellipse cx="256" cy="150" rx="152" ry="40" fill="#dfe7f2"/><ellipse cx="256" cy="144" rx="130" ry="30" fill="#fff"/><path d="M200 140 Q250 60 300 130 Q330 150 280 156 Q220 160 200 140 Z" fill="url(#vffffffdfe6f2)"/><path d="M330 130 L430 20" stroke="#aab6c8" stroke-width="16" stroke-linecap="round"/>
+</svg>

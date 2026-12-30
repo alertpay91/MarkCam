@@ -16,10 +16,12 @@ made by a teacher, for teachers. Windows 10 / 11 and Linux (Linux Mint 22, Ubunt
   a frosted window, northern lights, golden confetti, midnight fireworks.
 - **Opposites:** big / small, tall / short, hot / cold, day / night, light / dark, fast / slow…
   one click each, with the word on the picture in English and Chinese.
-- **Learn words:** 13 topics, about 220 words. Pick a word and its picture, a mask on your
+- **Learn words:** 24 topics, about 510 words. Pick a word and its picture, a mask on your
   face or the weather itself comes on, with the word in English and Chinese. Quiz mode hides
   the word until the students guess it.
-- **Rewards:** stars, a jar of marbles, a rocket to the Moon, a hidden picture.
+- **Rewards:** stars, a jar of marbles, a rocket to the Moon, a hidden picture. Give one with a click on it,
+  from the bar under the picture, or with Ctrl+Alt+R from any program (Windows); drag and resize
+  it anywhere on the picture.
 - **Timer, dice, number wheel** (no number comes twice until all have come up), **class
   sounds** and an **end-of-lesson card**.
 - **With your name:** effects and backgrounds that carry the name you type.

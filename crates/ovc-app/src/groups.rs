@@ -41,7 +41,7 @@ const fn page(id: &'static str, page: FxPage, name: &'static str, words: &'stati
 }
 
 pub const PAGES: [Page; 12] = [
-    page("page:words", FxPage::Words, "Learn words", "vocabulary quiz animals body parts food feelings weather transport school toys numbers flashcards"),
+    page("page:words", FxPage::Words, "Learn words", "vocabulary quiz animals body parts food fruit vegetables feelings weather transport school home rooms clothes family jobs actions colors shapes toys numbers flashcards"),
     page("page:opposites", FxPage::Opposites, "Opposites", "big small tall short hot cold day night"),
     page("page:class", FxPage::Class, "Timer, dice, wheel", "clock countdown stopwatch roll spin number random"),
     page("page:rewards", FxPage::Rewards, "Rewards", "stars jar marbles rocket moon hidden picture points prize"),
@@ -64,7 +64,7 @@ const DEFAULTS: [(&str, &str, &[&str]); 5] = [
         "Teaching",
         &["page:words", "page:opposites", "page:class", "page:rewards", "page:sounds", "page:card", "cat:With your name", "cat:Classroom", "cat:Letters and numbers"],
     ),
-    ("stickers", "Stickers", &["cat:Animals", "cat:Body parts", "cat:Food", "cat:Things and places", "cat:Hands and stickers", "cat:Animated friends"]),
+    ("stickers", "Stickers", &["cat:Animals", "cat:Body parts", "cat:Fruit", "cat:Vegetables", "cat:Food", "cat:School things", "cat:Home", "cat:Rooms", "cat:Clothes", "cat:Family and jobs", "cat:Actions", "cat:Colors and shapes", "cat:Things and places", "cat:Hands and stickers", "cat:Animated friends"]),
     ("picture", "Picture", &["page:festive", "page:weather", "page:animated", "cat:Borders", "page:look", "page:filter"]),
     (MINE, "Mine", &["cat:My effects"]),
 ];
