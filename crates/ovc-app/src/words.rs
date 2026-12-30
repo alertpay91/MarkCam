@@ -44,6 +44,16 @@ pub const TOPICS: &[(&str, &[Word])] = &[
         w("wolf", "狼", P("Animal masks/Wolf.webp")), w("koala", "考拉", P("Animal masks/Koala.png")), w("owl", "猫头鹰", P("Animal masks/Owl.png")), w("penguin", "企鹅", P("Animal masks/Penguin.png")),
         w("dragon", "龙", P("Animal masks/Dragon.png")), w("unicorn", "独角兽", P("Animal masks/Unicorn.webp")),
     ]),
+    ("Body parts", &[
+        w("body", "身体", P("Body parts/Body.png")), w("head", "头", P("Body parts/Head.png")), w("hair", "头发", P("Body parts/Hair.png")), w("face", "脸", P("Body parts/Face.png")), w("forehead", "额头", P("Body parts/Forehead.png")), w("eyebrow", "眉毛", P("Body parts/Eyebrow.png")),
+        w("eye", "眼睛", P("Body parts/Eye.png")), w("ear", "耳朵", P("Body parts/Ear.png")), w("nose", "鼻子", P("Body parts/Nose.png")), w("cheek", "脸颊", P("Body parts/Cheek.png")),
+        w("mouth", "嘴巴", P("Body parts/Mouth.png")), w("teeth", "牙齿", P("Body parts/Teeth.png")), w("tooth", "牙", P("Body parts/Tooth.png")), w("tongue", "舌头", P("Body parts/Tongue.png")),
+        w("chin", "下巴", P("Body parts/Chin.png")), w("neck", "脖子", P("Body parts/Neck.png")), w("shoulder", "肩膀", P("Body parts/Shoulder.png")), w("chest", "胸", P("Body parts/Chest.png")),
+        w("back", "背", P("Body parts/Back.png")), w("tummy", "肚子", P("Body parts/Tummy.png")), w("arm", "胳膊", P("Body parts/Arm.png")), w("elbow", "胳膊肘", P("Body parts/Elbow.png")), w("wrist", "手腕", P("Body parts/Wrist.png")), w("hand", "手", P("Body parts/Hand.png")),
+        w("fingers", "手指", P("Body parts/Fingers.png")), w("thumb", "大拇指", P("Body parts/Thumb.png")), w("leg", "腿", P("Body parts/Leg.png")), w("knee", "膝盖", P("Body parts/Knee.png")),
+        w("ankle", "脚踝", P("Body parts/Ankle.png")), w("foot", "脚", P("Body parts/Foot.png")), w("heel", "脚后跟", P("Body parts/Heel.png")), w("toes", "脚趾", P("Body parts/Toes.png")), w("bone", "骨头", P("Body parts/Bone.png")), w("brain", "大脑", P("Body parts/Brain.png")),
+        w("heart", "心脏", P("Body parts/Heart (organ).png")), w("lungs", "肺", P("Body parts/Lungs.png")),
+    ]),
     ("Feelings", &[
         w("happy", "高兴", P("Reactions/Happy.webp")), w("sad", "难过", P("Reactions/Sad.webp")), w("angry", "生气", P("Reactions/Angry.webp")), w("scared", "害怕", P("Reactions/Scared.webp")),
         w("surprised", "惊讶", P("Reactions/Surprised.webp")), w("tired", "累", P("Reactions/Tired.webp")), w("sleepy", "困", P("Reactions/Yawning.webp")), w("hot", "热", P("Reactions/Too hot.webp")),

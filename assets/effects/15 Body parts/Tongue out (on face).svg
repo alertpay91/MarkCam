@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1.35 0.6 2.7 2.0" data-face="true">
+  <defs>
+    <linearGradient id="lip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff4d5e"/><stop offset="0.55" stop-color="#e3182f"/><stop offset="1" stop-color="#a80a22"/></linearGradient>
+    <linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9e6f2"/><stop offset="0.35" stop-color="#ffffff"/><stop offset="1" stop-color="#eceaf5"/></linearGradient>
+    <linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff6f8f"/><stop offset="1" stop-color="#e03e63"/></linearGradient>
+    <clipPath id="in"><path d="M-0.93 -0.15 Q0 -0.06 0.93 -0.15 C0.7 0.4 0.4 0.6 0 0.6 C-0.4 0.6 -0.7 0.4 -0.93 -0.15 Z"/></clipPath>
+    <filter id="sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="0.04" stdDeviation="0.04" flood-color="#000" flood-opacity="0.35"/></filter>
+  </defs>
+  <g transform="translate(0 1.2)">
+    <path d="M-1.15 -0.22 C-0.75 -0.28 -0.45 -0.46 -0.2 -0.42 Q0 -0.33 0.2 -0.42 C0.45 -0.46 0.75 -0.28 1.15 -0.22 C0.9 0.5 0.48 0.88 0 0.88 C-0.48 0.88 -0.9 0.5 -1.15 -0.22 Z" fill="url(#lip)" filter="url(#sh)"/>
+    <path d="M-0.93 -0.15 Q0 -0.06 0.93 -0.15 C0.7 0.4 0.4 0.6 0 0.6 C-0.4 0.6 -0.7 0.4 -0.93 -0.15 Z" fill="#4a0716"/>
+    <g clip-path="url(#in)"><path d="M-1 -0.3 H1 V-0.04 Q0 0.03 -1 -0.04 Z" fill="#e8607c"/>
+    <rect x="-0.900" y="-0.12" width="0.2" height="0.300" rx="0.07" fill="url(#t)" stroke="#b9b4c8" stroke-width="0.012"/>
+    <rect x="-0.690" y="-0.12" width="0.2" height="0.300" rx="0.07" fill="url(#t)" stroke="#b9b4c8" stroke-width="0.012"/>
+    <rect x="-0.480" y="-0.12" width="0.23" height="0.300" rx="0.07" fill="url(#t)" stroke="#b9b4c8" stroke-width="0.012"/>
+    <rect x="-0.250" y="-0.12" width="0.25" height="0.340" rx="0.07" fill="url(#t)" stroke="#b9b4c8" stroke-width="0.012"/>
+    <rect x="0.000" y="-0.12" width="0.25" height="0.340" rx="0.07" fill="url(#t)" stroke="#b9b4c8" stroke-width="0.012"/>
+    <rect x="0.250" y="-0.12" width="0.23" height="0.300" rx="0.07" fill="url(#t)" stroke="#b9b4c8" stroke-width="0.012"/>
+    <rect x="0.490" y="-0.12" width="0.2" height="0.300" rx="0.07" fill="url(#t)" stroke="#b9b4c8" stroke-width="0.012"/>
+    <rect x="0.700" y="-0.12" width="0.2" height="0.300" rx="0.07" fill="url(#t)" stroke="#b9b4c8" stroke-width="0.012"/></g>
+    <path d="M-0.93 -0.15 Q0 -0.06 0.93 -0.15 C0.7 0.4 0.4 0.6 0 0.6 C-0.4 0.6 -0.7 0.4 -0.93 -0.15 Z" fill="none" stroke="#8d0a1f" stroke-width="0.03"/>
+    <path d="M-0.55 -0.29 Q-0.32 -0.37 -0.18 -0.34 M0.22 -0.34 Q0.36 -0.37 0.5 -0.31 M-0.32 0.74 Q0 0.82 0.3 0.74" stroke="#fff" stroke-opacity="0.55" stroke-width="0.045" fill="none" stroke-linecap="round"/>
+    <path d="M-0.36 0.3 Q0 0.18 0.36 0.3 L0.38 0.92 C0.38 1.42 -0.38 1.42 -0.38 0.92 Z" fill="url(#tg)" stroke="#b82a4c" stroke-width="0.02"/><path d="M0 0.38 L0 0.98" stroke="#b82a4c" stroke-width="0.035" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -2,6 +2,7 @@
 # borders and things. Writes SVG / .emoji sources into assets/effects (rendered by effects-art).
 # Generate the new MarkCam effect sources (SVG / .emoji) into assets/effects.
 #   python -X utf8 tools/effects-art/packs.py .
+#   python -X utf8 tools/effects-art/packs.py . "15 Body parts"     (only this category)
 import os
 import subprocess
 import sys
@@ -13,6 +14,7 @@ ROOT = sys.argv[1]
 ASSETS = os.path.join(ROOT, 'assets')
 EFF = os.path.join(ASSETS, 'effects')
 CACHE = os.path.join(ASSETS, 'cache', 'fluent')
+ONLY = sys.argv[2:]
 written = []
 
 
@@ -55,6 +57,8 @@ def fl(name, cx, cy, w=None, h=None, attrs=''):
 
 
 def save(cat, name, text):
+    if ONLY and cat not in ONLY:
+        return
     d = os.path.join(EFF, cat)
     os.makedirs(d, exist_ok=True)
     ext = '.emoji' if not text.lstrip().startswith('<') else '.svg'
@@ -562,6 +566,132 @@ save(TP, 'Basketball hoop', f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox=
   <path d="M190 290 L225 520 L375 520 L410 290 M215 290 L265 520 M260 290 L300 520 M340 290 L300 520 M385 290 L335 520 M200 360 L400 360 M210 440 L390 440" stroke="#f1f3f5" stroke-width="7" fill="none" stroke-linejoin="round"/>
   <ellipse cx="300" cy="290" rx="115" ry="22" fill="none" stroke="#f76707" stroke-width="14"/>
 </svg>''')
+
+# ─────────────────────────────────── Body parts ───────────────────────────────────
+# The part itself where Fluent has it; the rest is shown on a body with a bouncing arrow.
+BP = '15 Body parts'
+for name, src in [('Tooth', 'Tooth'), ('Eye', 'Eye'), ('Eyes', 'Eyes'), ('Ear', 'Ear'), ('Nose', 'Nose'), ('Mouth', 'Mouth'), ('Tongue', 'Tongue'),
+                  ('Hand', 'Raised hand'), ('Finger', 'Backhand index pointing up'), ('Arm', 'Flexed biceps'), ('Leg', 'Leg'), ('Foot', 'Foot'),
+                  ('Bone', 'Bone'), ('Brain', 'Brain'), ('Heart (organ)', 'Anatomical heart'), ('Lungs', 'Lungs'), ('Body', 'Person standing'), ('Face', 'Person')]:
+    save(BP, name, f'source: fluent {src}')
+
+ARROW_DEFS = f"""<linearGradient id="ar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a7a"/><stop offset="1" stop-color="#d6172f"/></linearGradient>
+    {SHADOW}"""
+
+
+def arrow(x, y, deg, s=1.0):
+    """An arrow with its tip at (x, y); 0 deg points right, 90 down."""
+    return f"""<g transform="translate({x} {y}) rotate({deg}) scale({s}) translate({{{{osc 0 -26}}}} 0)">
+    <path d="M0 0 L-74 -62 L-74 -26 L-170 -26 Q-184 -26 -184 -12 L-184 12 Q-184 26 -170 26 L-74 26 L-74 62 Z" fill="url(#ar)" stroke="#fff" stroke-width="10" stroke-linejoin="round" filter="url(#sh)"/></g>"""
+
+
+def pointed(name, w, h, body, *arrows):
+    save(BP, name, f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" data-frames="14" data-ms="70">
+  <defs>{ARROW_DEFS}
+    <linearGradient id="skin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcc33"/><stop offset="1" stop-color="#fdb52a"/></linearGradient>
+    <linearGradient id="neck" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e08a1c"/><stop offset="1" stop-color="#fdb92e"/></linearGradient>
+    <linearGradient id="arm" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffd24a"/><stop offset="1" stop-color="#f3a02a"/></linearGradient>
+    <radialGradient id="shirt" cx="0.42" cy="0.3" r="0.8"><stop offset="0" stop-color="#6cc0ff"/><stop offset="0.6" stop-color="#2f8fee"/><stop offset="1" stop-color="#2563c9"/></radialGradient>
+    <linearGradient id="pants" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8b7f9c"/><stop offset="1" stop-color="#6b6080"/></linearGradient>
+  </defs>
+  {body}
+  {chr(10).join('  ' + a for a in arrows)}
+</svg>""")
+
+
+# Head to hips, x 60..500 of a 640 wide picture; the arrow comes from the right.
+TORSO = f"""<path d="M150 690 L410 690 L410 740 Q410 760 390 760 L170 760 Q150 760 150 740 Z" fill="url(#pants)"/>
+  <path d="M100 470 L84 640" stroke="url(#skin)" stroke-width="58" stroke-linecap="round"/><circle cx="82" cy="672" r="40" fill="url(#skin)"/>
+  <path d="M460 470 L476 640" stroke="#fbb32b" stroke-width="58" stroke-linecap="round"/><circle cx="478" cy="672" r="40" fill="#fbb32b"/>
+  <path d="M232 262 L328 262 L336 372 Q280 420 224 372 Z" fill="url(#neck)"/>
+  <path d="M222 350 Q280 402 338 350 L398 368 Q476 388 490 468 L502 540 L426 556 L414 500 L414 712 Q280 734 146 712 L146 500 L134 556 L58 540 L70 468 Q84 388 162 368 Z" fill="url(#shirt)" stroke="url(#shirt)" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M146 500 L150 440 M414 500 L410 440" stroke="#1d57b5" stroke-opacity="0.55" stroke-width="7" stroke-linecap="round"/>
+  {fl('Child', 280, 152, h=290)}"""
+pointed('Neck', 640, 780, TORSO, arrow(342, 325, 172, 0.9))
+pointed('Shoulder', 640, 780, TORSO, arrow(462, 392, 138, 0.95))
+pointed('Chest', 640, 780, TORSO, arrow(330, 470, 160, 1.0))
+pointed('Tummy', 640, 780, TORSO, arrow(312, 616, 172, 1.0))
+
+# From behind: the same body, only hair on the head.
+BEHIND = TORSO[:TORSO.index('<image')] + """<circle cx="166" cy="172" r="26" fill="#fbb32b"/><circle cx="394" cy="172" r="26" fill="#fbb32b"/>
+  <radialGradient id="hair" cx="0.42" cy="0.25" r="0.8"><stop offset="0" stop-color="#ffd75a"/><stop offset="0.6" stop-color="#f9b02c"/><stop offset="1" stop-color="#e2851f"/></radialGradient>
+  <path d="M280 14 C370 10 398 80 394 160 C392 240 372 296 330 300 Q305 288 280 302 Q255 288 230 300 C188 296 168 240 166 160 C162 80 190 18 280 14 Z" fill="url(#hair)"/>
+  <path d="M280 40 Q262 60 270 88 M250 60 Q205 110 212 200 M312 58 Q356 110 348 200 M280 130 Q272 200 280 262" stroke="#d98418" stroke-opacity="0.5" stroke-width="8" fill="none" stroke-linecap="round"/>
+  <path d="M280 400 L280 690" stroke="#1d57b5" stroke-opacity="0.35" stroke-width="8" stroke-linecap="round"/>"""
+pointed('Back', 640, 780, BEHIND, arrow(330, 500, 165, 1.0))
+
+HEAD = fl('Child', 270, 330, h=460)
+GIRL = fl('Woman', 270, 330, h=460)
+pointed('Head', 640, 600, fl('Boy', 270, 370, h=420), arrow(290, 160, 100, 0.8))
+pointed('Hair', 700, 600, GIRL, arrow(478, 380, 190, 0.95))
+pointed('Eyebrow', 700, 600, HEAD, arrow(372, 268, 180, 0.95))
+pointed('Forehead', 700, 600, fl('Baby', 270, 330, h=460), arrow(312, 262, 172, 0.95))
+pointed('Cheek', 700, 600, HEAD, arrow(385, 425, 185, 0.95))
+pointed('Chin', 700, 640, HEAD, arrow(288, 552, 215, 0.6))
+pointed('Teeth', 700, 600, fl('Beaming face with smiling eyes', 270, 310, w=480), arrow(340, 385, 200, 1.0))
+
+pointed('Elbow', 640, 640, fl('Flexed biceps', 370, 270, w=460), arrow(168, 478, -45, 0.85))
+pointed('Knee', 640, 640, fl('Leg', 250, 320, h=560), arrow(432, 262, 180, 0.9))
+pointed('Toes', 640, 640, fl('Foot', 340, 390, w=540), arrow(110, 505, 62, 0.95))
+pointed('Ankle', 700, 640, fl('Foot', 300, 390, w=520), arrow(515, 300, 170, 0.95))
+pointed('Heel', 700, 640, fl('Foot', 270, 350, w=480), arrow(500, 500, 205, 0.95))
+pointed('Wrist', 700, 640, '<path d="M200 380 L330 380 L322 610 Q262 632 204 610 Z" fill="url(#neck)"/>' + fl('Raised hand', 270, 250, h=460), arrow(336, 505, 184, 0.95))
+pointed('Thumb', 640, 640, fl('Raised hand', 260, 330, h=560), arrow(476, 262, 118, 0.75))
+pointed('Fingers', 640, 700, fl('Raised hand', 320, 440, h=480), arrow(215, 222, 80, 0.62), arrow(290, 190, 90, 0.62), arrow(365, 200, 97, 0.62), arrow(436, 240, 105, 0.62))
+
+# On the teacher's face (face units, the mouth at y = 1.2).
+LIPS = 'M-1.15 -0.22 C-0.75 -0.28 -0.45 -0.46 -0.2 -0.42 Q0 -0.33 0.2 -0.42 C0.45 -0.46 0.75 -0.28 1.15 -0.22 C0.9 0.5 0.48 0.88 0 0.88 C-0.48 0.88 -0.9 0.5 -1.15 -0.22 Z'
+INNER = 'M-0.93 -0.15 Q0 -0.06 0.93 -0.15 C0.7 0.4 0.4 0.6 0 0.6 C-0.4 0.6 -0.7 0.4 -0.93 -0.15 Z'
+GUM = 'fill="#e8607c"'
+
+
+def teeth(missing=(), big=False, braces=False):
+    """Two rows of teeth inside INNER; `missing`: upper teeth left out (0..7, from the left)."""
+    out = [f'<path d="M-1 -0.3 H1 V-0.04 Q0 0.03 -1 -0.04 Z" {GUM}/>']
+    xs = [-0.8, -0.59, -0.365, -0.125, 0.125, 0.365, 0.59, 0.8]
+    for i, x in enumerate(xs):
+        w = 0.25 if i in (3, 4) else 0.23 if i in (2, 5) else 0.2
+        low = 0.52 - abs(x) * 0.2
+        if not big:
+            out.append(f'<rect x="{x - 0.1:.3f}" y="{low - 0.24:.3f}" width="0.2" height="0.4" rx="0.06" fill="url(#t)" stroke="#b9b4c8" stroke-width="0.012"/>')
+        if i in missing:
+            continue
+        h = (0.34 if i in (3, 4) else 0.3) * (1.5 if big else 1.0)
+        out.append(f'<rect x="{x - w / 2:.3f}" y="-0.12" width="{w}" height="{h:.3f}" rx="0.07" fill="url(#t)" stroke="#b9b4c8" stroke-width="0.012"/>')
+    if braces:
+        out.append('<path d="M-0.95 0.02 Q0 0.12 0.95 0.02" stroke="#8d99ad" stroke-width="0.03" fill="none"/>')
+        out += [f'<rect x="{x - 0.05:.3f}" y="{0.075 - abs(x) * 0.05 - 0.05:.3f}" width="0.1" height="0.1" rx="0.02" fill="#dfe6f0" stroke="#6f7d94" stroke-width="0.015"/><circle cx="{x}" cy="{0.075 - abs(x) * 0.05:.3f}" r="0.022" fill="{c}"/>'
+                for x, c in zip(xs, ['#ff5fa2', '#3bc9db', '#ffd43b', '#69db7c'] * 2)]
+    return '\n    '.join(out)
+
+
+def mouth(name, inside, over=''):
+    save(BP, name, face('-1.35 0.6 2.7 2.0', f"""  <defs>
+    <linearGradient id="lip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff4d5e"/><stop offset="0.55" stop-color="#e3182f"/><stop offset="1" stop-color="#a80a22"/></linearGradient>
+    <linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9e6f2"/><stop offset="0.35" stop-color="#ffffff"/><stop offset="1" stop-color="#eceaf5"/></linearGradient>
+    <linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff6f8f"/><stop offset="1" stop-color="#e03e63"/></linearGradient>
+    <clipPath id="in"><path d="{INNER}"/></clipPath>
+    {SHADOW_S}
+  </defs>
+  <g transform="translate(0 1.2)">
+    <path d="{LIPS}" fill="url(#lip)" filter="url(#sh)"/>
+    <path d="{INNER}" fill="#4a0716"/>
+    <g clip-path="url(#in)">{inside}</g>
+    <path d="{INNER}" fill="none" stroke="#8d0a1f" stroke-width="0.03"/>
+    <path d="M-0.55 -0.29 Q-0.32 -0.37 -0.18 -0.34 M0.22 -0.34 Q0.36 -0.37 0.5 -0.31 M-0.32 0.74 Q0 0.82 0.3 0.74" stroke="#fff" stroke-opacity="0.55" stroke-width="0.045" fill="none" stroke-linecap="round"/>
+    {over}
+  </g>"""))
+
+
+mouth('Big teeth (on face)', teeth())
+mouth('Missing tooth (on face)', teeth(missing=(4,)))
+mouth('Braces (on face)', teeth(braces=True))
+mouth('Rabbit teeth (on face)', '', """<g fill="url(#t)" stroke="#b9b4c8" stroke-width="0.015"><rect x="-0.31" y="-0.12" width="0.3" height="0.6" rx="0.08"/><rect x="0.01" y="-0.12" width="0.3" height="0.6" rx="0.08"/></g>""")
+mouth('Tongue out (on face)', teeth(missing=()).split('<rect')[0] + ''.join('<rect' + r for r in teeth().split('<rect')[1:] if 'y="-0.12"' in r),
+      '<path d="M-0.36 0.3 Q0 0.18 0.36 0.3 L0.38 0.92 C0.38 1.42 -0.38 1.42 -0.38 0.92 Z" fill="url(#tg)" stroke="#b82a4c" stroke-width="0.02"/><path d="M0 0.38 L0 0.98" stroke="#b82a4c" stroke-width="0.035" stroke-linecap="round"/>')
+save(BP, 'Big lips (on face)', face('-1.3 0.1 2.6 2.2', '  ' + fl('Mouth', 0, 1.2, w=2.3)))
+save(BP, 'Big nose (on face)', face('-0.9 -0.5 1.8 1.8', '  ' + fl('Nose', 0, 0.35, h=1.5)))
+save(BP, 'Big eyes (on face)', face('-1.35 -0.75 2.7 1.5', '  ' + fl('Eye', -0.62, 0, w=1.15) + fl('Eye', 0.62, 0, w=1.15)))
 
 print('\n'.join(os.path.relpath(p, EFF) for p in written))
 print(len(written), 'files')

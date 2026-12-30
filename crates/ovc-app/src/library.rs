@@ -168,7 +168,7 @@ impl Item {
         let key = r.file.to_string_lossy().into_owned();
         let entry = r.file.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let org_key = format!("{category}/{entry}");
-        let haystack = format!("{} {}", r.display_name, category).to_lowercase();
+        let haystack = format!("{} {} {}", r.display_name, category, also_called(&category, &r.display_name)).to_lowercase();
         Item { r, category, key, org_key, haystack }
     }
 
@@ -507,6 +507,24 @@ impl Library {
             .filter(|i| words.iter().all(|w| i.haystack.contains(w.as_str())))
             .cloned()
             .collect()
+    }
+}
+
+/// Other words a body part is searched by.
+fn also_called(category: &str, name: &str) -> &'static str {
+    if category != "Body parts" {
+        return "";
+    }
+    match name {
+        "Tummy" => "belly stomach",
+        n if n.to_lowercase().contains("teeth") || n.starts_with("Braces") => "tooth teeth",
+        "Tooth" => "teeth",
+        "Foot" => "feet",
+        "Mouth" => "lips",
+        "Arm" => "muscle biceps",
+        "Hand" => "palm",
+        "Body" => "person",
+        _ => "",
     }
 }
 
